@@ -870,7 +870,7 @@ test("test_replace_continues_after_refusal", function()
 	eq(s.lastResult.replaced, 2)
 	eq(s.lastResult.refused, 1)
 	eq(s.lastResult.why, "replace")
-	eq(s.result.key, "IWB_WHY_REPLACE")
+	eq(s.result.key, "IWB_WHY_REPLACE_ONE", "1 refused: the singular text")
 	eq(s.result.values.n, 1)
 	eq(s.result.color, "grey")
 end)
@@ -1905,6 +1905,184 @@ test("the mark: a dot on the stop and a ring that follows the camera's distance"
 	local _, rNan = mark.points(0, 0, 0, nan)
 	eq(rNan, mark.RADIUS_MIN)
 	eq(#mark.points(nil, 0, 0, 1800), 0)
+end)
+
+-- view.show / view.clear with a stub api that records the calls
+local function viewApi(distance)
+	local A = { zones = {}, removed = {}, points = 0, cleared = {} }
+	local function vec(...) return { ... } end
+	_G.api = {
+		engine = { util = {} },
+		type = { Vec2f = { new = vec }, Vec3f = { new = vec }, Vec4f = { new = vec }, Vec5f = { new = vec } },
+		gui = {
+			game = {},
+			camera = {
+				getCameraData = function() return { x = 0, y = 0, z = distance, w = 0, q = 0.9 } end,
+				setCameraData = function() end,
+			},
+			mission = {
+				setZoneCircle = function(key, c, r, draw, color, prohibit, anim)
+					A.zones[#A.zones + 1] = { key = key, c = c, r = r, draw = draw, color = color, prohibit = prohibit, anim = anim }
+				end,
+				removeZone = function(key) A.removed[#A.removed + 1] = key end,
+			},
+		},
+		util = { debug = { draw = {
+			point = function() A.points = A.points + 1 end,
+			clear = function(l) A.cleared[#A.cleared + 1] = l end,
+		} } },
+	}
+	return A
+end
+
+test("the mark: one zone circle at the stop, its own key, removed at close", function()
+	local F = fakeDialog()
+	local ok, err = pcall(function()
+		eq(F.module.mark.how, "zone", "the zone circle first")
+		local A = viewApi(1800)
+		local out = F.module.view.show(-941.68, 578.2, 1.19)
+		eq(#A.zones, 1, "one circle")
+		local z = A.zones[1]
+		eq(z.key, "hummer_iwb_mark")
+		truthy(z.key ~= "hummer_bhp_hover", "not BHP's key")
+		eq(z.c[1], -941.68)
+		eq(z.c[2], 578.2)
+		truthy(math.abs(z.r - 72) < 1e-9, "1800 -> 72 m: " .. tostring(z.r))
+		eq(z.draw, true)
+		eq(z.prohibit, false, "building is not prohibited")
+		eq(z.anim, false)
+		eq(#z.color, 4)
+		eq(A.points, 0, "no debug point")
+		-- the read port
+		eq(out.mark.how, "zone")
+		eq(out.mark.drawn, true)
+		eq(out.mark.key, "hummer_iwb_mark")
+		eq(out.mark.center.x, -941.68)
+		eq(out.mark.radius, z.r)
+		F.module.view.clear()
+		eq(A.removed[1], "hummer_iwb_mark")
+		eq(#A.cleared, 0)
+		-- near, far, no camera: clamped
+		A = viewApi(100)
+		eq(F.module.view.show(0, 0, 0).mark.radius, 25)
+		A = viewApi(1e6)
+		eq(F.module.view.show(0, 0, 0).mark.radius, 200)
+		A = viewApi(nil)
+		eq(F.module.view.show(0, 0, 0).mark.radius, 25)
+		-- the game refuses: drawn false, the why kept, nothing thrown
+		A = viewApi(1800)
+		_G.api.gui.mission.setZoneCircle = function() error("no zone here") end
+		local o = F.module.view.show(0, 0, 0)
+		eq(o.mark.drawn, false)
+		truthy(tostring(o.mark.why):find("no zone here", 1, true))
+		-- through the dialog: close removes the circle
+		local W = basic()
+		useWorld(F, W)
+		F.module.deps.view = F.module.view
+		A = viewApi(1800)
+		F.module.open(F.gameCtx, 100)
+		eq(#A.zones, 1, "open draws the circle")
+		eq(session.current().view.mark.how, "zone")
+		F.module.close()
+		eq(A.removed[#A.removed], "hummer_iwb_mark", "close removes it")
+	end)
+	F.done()
+	if not ok then error(err, 0) end
+end)
+
+test("the mark: MARK.how = points draws mark.lua's ring instead", function()
+	local F = fakeDialog()
+	local ok, err = pcall(function()
+		F.module.mark.how = "points"
+		local A = viewApi(1800)
+		local out = F.module.view.show(10, 20, 5)
+		local mark = require(P .. "mark.lua")
+		local pts = mark.points(10, 20, 5, 1800)
+		eq(A.points, #pts)
+		eq(#A.zones, 0, "no zone")
+		eq(out.mark.how, "points")
+		eq(out.mark.points, #pts)
+		eq(out.mark.layer, 1)
+		F.module.view.clear()
+		eq(A.cleared[1], 1)
+		eq(#A.removed, 0)
+	end)
+	F.done()
+	if not ok then error(err, 0) end
+end)
+
+test("a count of 1 takes the _ONE text (en singular), others the plain one", function()
+	eq(text.countKey("IWB_DID_ADD", 1), "IWB_DID_ADD_ONE")
+	eq(text.countKey("IWB_DID_ADD", 2), "IWB_DID_ADD")
+	eq(text.countKey("IWB_DID_ADD", 0), "IWB_DID_ADD")
+	eq(text.countKey("IWB_DID_ADD", nil), "IWB_DID_ADD")
+	-- through the session: made with 1 bus, then add 1, then replace 1
+	local W = basic()
+	local d = deps(W)
+	local s = session.open(100, d)
+	eq(s.count, 1)
+	session.press(s, "create", d)
+	s = session.current()
+	eq(s.result.key, "IWB_DID_CREATE_ONE")
+	eq(s.result.values.n, 1)
+	eq(text.classOf(s.result.key), "iwb-plain")
+	session.press(s, "add", d)
+	eq(s.result.key, "IWB_DID_ADD_ONE")
+	session.choose(s, nil, 2)
+	session.press(s, "add", d)
+	eq(s.result.key, "IWB_DID_ADD", "2 buses: the plural text")
+	-- strings.json: every _ONE key in en and ja, the en one singular with no
+	-- {n}, the ja one the plain key's text
+	local f = assert(io.open(root .. "/strings.json"))
+	local js = f:read("*a")
+	f:close()
+	local function value(lang, key)
+		local block = js:match('"' .. lang .. '"%s*:%s*(%b{})')
+		return block and block:match('"' .. key .. '"%s*:%s*"(.-[^\\])"')
+	end
+	for _, k in ipairs({ "IWB_DID_ADD", "IWB_DID_CREATE", "IWB_DID_REPLACE", "IWB_REPLACE_ASK",
+		"IWB_WHY_REFUSED", "IWB_WHY_REPLACE", "IWB_NO_ROAD" }) do
+		local en1, ja1, ja = value("en", k .. "_ONE"), value("ja", k .. "_ONE"), value("ja", k)
+		truthy(en1, k .. "_ONE in en")
+		truthy(not en1:find("{n}", 1, true), k .. "_ONE (en) has no {n}")
+		truthy(not en1:find("buses", 1, true) and not en1:find("stops", 1, true), k .. "_ONE (en) singular: " .. en1)
+		truthy(ja1, k .. "_ONE in ja")
+		if k ~= "IWB_NO_ROAD" then eq(ja1, ja, k .. "_ONE (ja) the same as " .. k) end
+		eq(text.classOf(k .. "_ONE"), text.classOf(k), k .. "_ONE's colour")
+	end
+end)
+
+test("the replace's question takes the _ONE text for 1 bus", function()
+	local W, g = basic()
+	line(W, 50, { g, 120 }, { { models = { 11 }, purchase = 5 } })
+	store.save(100, 50)
+	local d = deps(W)
+	local s = session.open(100, d)
+	eq(s.ev.mode, "existing")
+	session.press(s, "replace", d)
+	eq(s.confirm.n, 1)
+	eq(s.confirm.text, "IWB_REPLACE_ASK_ONE")
+end)
+
+test("1 bus replaced, 1 bus not bought: the _ONE texts through the session", function()
+	local W, g = basic()
+	line(W, 50, { g, 120 }, { { models = { 11 }, purchase = 5 } })
+	local d = deps(W, fakeBuilder(W))
+	local s = session.open(100, d)
+	session.press(s, "replace", d)
+	session.confirmReplace(s, d)
+	eq(s.lastResult.replaced, 1)
+	eq(s.result.key, "IWB_DID_REPLACE_ONE")
+	-- 2 wanted, 1 bought: 1 not bought
+	local B = fakeBuilder(W, { buys = { true, "refused" } })
+	d = deps(W, B)
+	s = session.open(100, d)
+	session.choose(s, nil, 2)
+	session.press(s, "add", d)
+	eq(s.lastResult.bought, 1)
+	eq(s.result.key, "IWB_WHY_REFUSED_ONE")
+	eq(s.result.values.n, 1)
+	eq(text.classOf(s.result.key), "iwb-warn")
 end)
 
 test("the dialog opens right of the middle, off the industry window (iwb.css.lua)", function()

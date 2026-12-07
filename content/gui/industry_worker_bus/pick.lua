@@ -555,7 +555,7 @@ function pick.notes(ev)
 		end
 		if residents and noroad > 0 then
 			-- one stop: its own key, as en needs the singular (strings.json
-			-- has no plural forms)
+			-- has no plural forms; text.countKey)
 			out[#out + 1] = { key = noroad == 1 and "IWB_NO_ROAD_ONE" or "IWB_NO_ROAD", color = "yellow", values = { n = noroad } }
 		else
 			out[#out + 1] = { key = "IWB_NO_HOMESTOP", color = "yellow" }

@@ -136,20 +136,23 @@ end
 local function resultOf(s, r, deps)
 	local why = r.why
 	if r.action == "replace" then
-		if (r.refused or 0) > 0 then return { key = "IWB_WHY_REPLACE", values = { n = r.refused } } end
-		return { key = "IWB_DID_REPLACE", values = { n = r.replaced or 0, model = r.modelName or "?" } }
+		if (r.refused or 0) > 0 then return { key = text.countKey("IWB_WHY_REPLACE", r.refused), values = { n = r.refused } } end
+		local n = r.replaced or 0
+		return { key = text.countKey("IWB_DID_REPLACE", n), values = { n = n, model = r.modelName or "?" } }
 	end
 	if why == nil then
 		if r.action == "create" then
-			return { key = "IWB_DID_CREATE", values = { line = r.lineName or "?", n = r.bought or 0 } }
+			return { key = text.countKey("IWB_DID_CREATE", r.bought or 0), values = { line = r.lineName or "?", n = r.bought or 0 } }
 		end
-		return { key = "IWB_DID_ADD", values = { n = r.bought or 0 } }
+		return { key = text.countKey("IWB_DID_ADD", r.bought or 0), values = { n = r.bought or 0 } }
 	end
 	local keys = { nodepot = "IWB_WHY_NODEPOT", refused = "IWB_WHY_REFUSED", notime = "IWB_WHY_NOTIME",
 		setline = "IWB_WHY_SETLINE", noterminal = "IWB_WHY_NOTERMINAL", linecreate = "IWB_WHY_LINECREATE" }
 	local values = nil
 	if why == "refused" then values = { n = (r.wanted or 0) - (r.bought or 0) } end
-	return { key = keys[why] or "IWB_WHY_REFUSED", values = values }
+	local key = keys[why] or "IWB_WHY_REFUSED"
+	if key == "IWB_WHY_REFUSED" and values then key = text.countKey(key, values.n) end
+	return { key = key, values = values }
 end
 
 -- The end of a press: not busy, the result kept (lastResult, the result
@@ -241,7 +244,7 @@ local function askReplace(s, deps)
 	local b = onSale(s, s.model)
 	local n = #(ex.buses or {})
 	s.confirm = { n = n, model = s.model, modelName = b and b.name or tostring(s.model) }
-	s.confirm.text = T(deps, "IWB_REPLACE_ASK", { n = n, model = s.confirm.modelName })
+	s.confirm.text = T(deps, text.countKey("IWB_REPLACE_ASK", n), { n = n, model = s.confirm.modelName })
 	return s.confirm
 end
 

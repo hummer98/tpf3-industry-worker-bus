@@ -30,15 +30,34 @@ local function build()
 	local V, H = builtin.type.Orientation.Vertical, builtin.type.Orientation.Horizontal
 
 	local WINDOW_ID = "iwb-dialog"
-	-- the mark's layer mask (api.util.debug.draw: what the layers mean is
-	-- not on record; S1 tries 1, 2, 4, spec 14)
+	-- the mark, drawn one of two ways (MARK.how):
+	-- "zone": one zone circle on the ground at the stop, as BHP's hover
+	--   circle (bus_hub_planner/ui.lua hoverZone). Not yet seen in the game:
+	--   BHP calls it, but no record shows the circle on the map.
+	-- "points": api.util.debug.draw's points, a dot and a ring (mark.lua).
+	--   Seen in the game (E-20261208-iwb-first), one point being too small at
+	--   the camera distance the dialog keeps (E-20261208-iwb-second).
+	-- "points" stays so that one constant takes the mark back if the e2e
+	-- finds no circle.
+	-- (a table, so the unit tests can draw both ways)
+	local MARK = { how = "zone" }
+	-- the zone's own key: BHP's is "hummer_bhp_hover"
+	local MARK_KEY = "hummer_iwb_mark"
+	-- the points' layer mask (1, 2 and 4 looked the same, tf3_kb gui.md)
 	local MARK_LAYER = 1
-	-- base's Info #2d68c4, near (spec 9)
-	local MARK_COLOR = { 0.18, 0.41, 0.77 }
+	-- base's Info #2d68c4, near (spec 9); the zone see-through as BHP's
+	local MARK_COLOR = { 0.18, 0.41, 0.77, 0.4 }
+	-- the zone's radius: this share of the camera's distance, clamped (m), so
+	-- the circle has about the same size on the screen at any zoom (1800 ->
+	-- 72 m)
+	local MARK_SHARE, MARK_MIN, MARK_MAX = 0.04, 25, 200
+	local function zoneRadius(distance)
+		local d = (type(distance) == "number" and distance == distance) and distance or 0
+		return math.max(MARK_MIN, math.min(MARK_MAX, d * MARK_SHARE))
+	end
 
-	-- the camera and the mark (spec 9). Main thread. The mark is a dot on
-	-- the stop and a ring of points around it (mark.lua: debug.draw has
-	-- points only, and one is too small at the kept camera distance).
+	-- the camera and the mark (spec 9). Main thread (open and close run in
+	-- a click or a join), as the camera's calls, so not queued again.
 	local view = {}
 	function view.show(x, y, z)
 		local out = { camera = {}, mark = {} }
@@ -55,19 +74,33 @@ local function build()
 			out.camera.read = { x = back.x, y = back.y }
 		end)
 		if not okC then out.camera.error = tostring(err) end
-		local pts, radius = markMod.points(x, y, z, distance)
+		if MARK.how == "points" then
+			local pts, radius = markMod.points(x, y, z, distance)
+			local okM, errM = pcall(function()
+				local color = api.type.Vec3f.new(MARK_COLOR[1], MARK_COLOR[2], MARK_COLOR[3])
+				for _, q in ipairs(pts) do
+					api.util.debug.draw.point(api.type.Vec3f.new(q.x, q.y, q.z), color, MARK_LAYER)
+				end
+			end)
+			out.mark = { how = "points", drawn = okM, center = { x = x, y = y }, radius = radius, layer = MARK_LAYER,
+				points = #pts, why = not okM and tostring(errM) or nil }
+			return out
+		end
+		local r = zoneRadius(distance)
 		local okM, errM = pcall(function()
-			local color = api.type.Vec3f.new(MARK_COLOR[1], MARK_COLOR[2], MARK_COLOR[3])
-			for _, q in ipairs(pts) do
-				api.util.debug.draw.point(api.type.Vec3f.new(q.x, q.y, q.z), color, MARK_LAYER)
-			end
+			api.gui.mission.setZoneCircle(MARK_KEY, api.type.Vec2f.new(x, y), r, true,
+				api.type.Vec4f.new(MARK_COLOR[1], MARK_COLOR[2], MARK_COLOR[3], MARK_COLOR[4]), false, false)
 		end)
-		out.mark = { drawn = okM, pos = { x = x, y = y, z = z }, layer = MARK_LAYER, points = #pts, radius = radius,
+		out.mark = { how = "zone", drawn = okM, key = MARK_KEY, center = { x = x, y = y }, radius = r,
 			why = not okM and tostring(errM) or nil }
 		return out
 	end
 	function view.clear()
-		pcall(api.util.debug.draw.clear, MARK_LAYER)
+		if MARK.how == "points" then
+			pcall(function() api.util.debug.draw.clear(MARK_LAYER) end)
+		else
+			pcall(function() api.gui.mission.removeZone(MARK_KEY) end)
+		end
 	end
 
 	-- the builder as session.lua calls it
@@ -319,7 +352,7 @@ local function build()
 		end,
 	})
 
-	return { open = open, close = close, Window = Window, view = view, deps = deps }
+	return { open = open, close = close, Window = Window, view = view, deps = deps, mark = MARK }
 end
 
 local module = nil

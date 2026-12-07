@@ -48,7 +48,7 @@ python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus press '{"button": "
 - `errors[]`: 読めなかったもの（`LandUseType.RESIDENTIAL not read`・`residents not read`・`the industry's position not read`・`age of vehicle … not read` など）。
 - `ms`: 判定にかかった時間（`api.type.Clock` を 1 つ作り、その読みの差）。100 ms を超えたら `[IWB]` の行を 1 回ログに出す。
 - `saved`: その産業の記録の路線（いまも路線のときだけ）。
-- ダイアログの側から: `dialog`（`open`・`industry`・`mode`・`model`・`count`・`busy`・`confirm`（`text`・`n`・`model`）・`stopGroup`・`stopName`・`residents`・`dist`・`busStep`・`line`・`notes[]`・`result`（結果の行のキー））、`dialogs`（開いている数、0 か 1）、`view`（`camera`: `sent`・`read`・`error`、`mark`: `drawn`・`pos`・`layer`・`points`（描いた点の数）・`radius`（輪の半径 m）・`why`、`cameraNow`: いま読んだカメラの x・y）、`lastResult`（`action`・`line`・`bought`・`wanted`・`replaced`・`refused`・`why`・`error`・`vehicles[]`・`model`）。
+- ダイアログの側から: `dialog`（`open`・`industry`・`mode`・`model`・`count`・`busy`・`confirm`（`text`・`n`・`model`）・`stopGroup`・`stopName`・`residents`・`dist`・`busStep`・`line`・`notes[]`・`result`（結果の行のキー））、`dialogs`（開いている数、0 か 1）、`view`（`camera`: `sent`・`read`・`error`、`mark`: `how`（`zone` = setZoneCircle の円、`points` = debug.draw の点の輪。`dialog.lua` の `MARK.how` で切り替える。初めは `zone`）・`drawn`・`center`（x・y）・`radius`（円・輪の半径 m）・`key`（zone のとき。`hummer_iwb_mark`）・`layer`・`points`（points のとき。層と描いた点の数）・`why`、`cameraNow`: いま読んだカメラの x・y）、`lastResult`（`action`・`line`・`bought`・`wanted`・`replaced`・`refused`・`why`・`error`・`vehicles[]`・`model`）。
 
 ## 最初に読むもの（仕様 14 章。ゲームが要る）
 
@@ -57,6 +57,6 @@ python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus press '{"button": "
 1. `state '{"industry":15769}'` の `industryStop.group` が 15782 か（construction の `stations` からたどれたか）。`button.why` が `nobus` なら、たどれていない。
 2. `homeStop.path` が `ok` か（`findPathNodeToNode` が産業の乗り場の node で答えたか）。`unknown` なら答えが読めていない。あわせて `homeStop.arrives` を読む。`false` が出たら、最後の edge の端と行き先の node の関係を見て、`false` を `noroad` にするかを決める（今は「経路が無い」「空の経路」だけが `noroad`）。
 3. `errors[]` に `the industry's position not read` が無いか（産業の BOUNDING_VOLUME か construction の transf が読めたか）。
-4. S1（印）: `open` のあと `state` の `view.mark`（`drawn`・`layer`・`points`・`radius`・`why`）を読み、4 秒待って frame を 2 回撮り、2 枚目の画面の中央に、停留所の点とそれを囲む青い点の輪（`mark.lua`。半径はカメラの距離の 1.5 %、12〜90 m）が見えるか。ダイアログは画面の中央でなく、産業ウィンドウのすぐ左（右端から 495 UI px 空けて、縦は中央）に出て、印に重ならないか。層の値（`dialog.lua` の `MARK_LAYER`、いまは 1）は、1・2・4 で見え方を比べて決める。`close` のあとの frame で印が消えるか。保存して読み直したあと、印が残らないか。
+4. S1（印）: `open` のあと `state` の `view.mark`（`how`・`drawn`・`key`・`center`・`radius`・`why`）を読み、4 秒待って frame を 2 回撮り、2 枚目の画面の中央に、停留所を囲む半透明の青い円（`how` が `zone`。`api.gui.mission.setZoneCircle`、半径はカメラの距離の 4 %、25〜200 m）が見えるか。ダイアログは画面の中央でなく、産業ウィンドウのすぐ左（右端から 495 UI px 空けて、縦は中央）に出て、印に重ならないか。`close` のあとの frame で円が消えるか（`removeZone`）。保存して読み直したあと、円が残らないか。円が見えなければ、`dialog.lua` の `MARK.how` を `points`（`mark.lua` の点の輪、層 1）に替えて同じことを見る。
 5. 作成のあと、バスを買えなかったとき（車庫の無い地図で `press create`）: `state` の `mode` が `existing`、`existingLine.saved` が true、`buttons.create.shown` が false（同じ産業で 2 本目を作れない）。作った直後の路線が `getLinesForStationGroup` にまだ出ていなくても、記録の路線の停車に産業の乗り場があれば `existing` になる作り。
 6. 重さ: 町と停留所の多い大きな地図で `state` の `ms` を読む（候補の住人の数え方と経路探索 最大 10 × 2 回の分）。10 個の上限（`pick.MAX_PATH_CHECKS`）は、この値を見て決める。

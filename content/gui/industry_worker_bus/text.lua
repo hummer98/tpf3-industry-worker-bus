@@ -27,6 +27,14 @@ function text.T(key, values)
 	return text.format(text.tr(tr, key), values)
 end
 
+-- The key for a count n: key .. "_ONE" when n is 1 (en needs the
+-- singular; strings.json has no plural forms, so each such text has a
+-- second key, its ja the same as the plain one's).
+function text.countKey(key, n)
+	if n == 1 then return key .. "_ONE" end
+	return key
+end
+
 -- The colours of the notes and results (spec 10): yellow = Warning #daa520,
 -- a warning the player can act on; grey = NeutralLight #b3b3b3, a state the
 -- player cannot change. The CSS classes (iwb.css.lua) by colour.
@@ -41,15 +49,20 @@ text.COLOR = {
 	IWB_NODEPOT = "yellow",
 	IWB_NO_BUS_MODEL = "grey",
 	IWB_DID_CREATE = "plain",
+	IWB_DID_CREATE_ONE = "plain",
 	IWB_DID_ADD = "plain",
+	IWB_DID_ADD_ONE = "plain",
 	IWB_DID_REPLACE = "plain",
+	IWB_DID_REPLACE_ONE = "plain",
 	IWB_WHY_NODEPOT = "yellow",
 	IWB_WHY_REFUSED = "yellow",
+	IWB_WHY_REFUSED_ONE = "yellow",
 	IWB_WHY_NOTIME = "grey",
 	IWB_WHY_SETLINE = "yellow",
 	IWB_WHY_NOTERMINAL = "grey",
 	IWB_WHY_LINECREATE = "grey",
 	IWB_WHY_REPLACE = "grey",
+	IWB_WHY_REPLACE_ONE = "grey",
 }
 
 -- The CSS class of a message key ("iwb-plain" for one not in the table).

@@ -9,6 +9,10 @@
 -- the ring's radius following the camera's distance so it has about the
 -- same size on the screen at any zoom. A ring, not a filled disc: the
 -- stop itself stays visible inside it.
+--
+-- Kept as the second way: dialog.lua draws a zone circle first (MARK.how
+-- "zone") and comes back to these points with MARK.how = "points" if the
+-- e2e finds no circle on the map.
 local mark = {}
 
 -- The ring's radius is this share of the camera's distance, clamped (m).
