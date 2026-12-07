@@ -25,6 +25,7 @@ local function build()
 	local guard = require(P .. "guard.lua")
 	local bridge = require(P .. "bridge.lua")
 	local replaceDialog = require(P .. "replace_dialog.lua")
+	local markMod = require(P .. "mark.lua")
 	local T = text.T
 	local V, H = builtin.type.Orientation.Vertical, builtin.type.Orientation.Horizontal
 
@@ -35,13 +36,17 @@ local function build()
 	-- base's Info #2d68c4, near (spec 9)
 	local MARK_COLOR = { 0.18, 0.41, 0.77 }
 
-	-- the camera and the mark (spec 9). Main thread.
+	-- the camera and the mark (spec 9). Main thread. The mark is a dot on
+	-- the stop and a ring of points around it (mark.lua: debug.draw has
+	-- points only, and one is too small at the kept camera distance).
 	local view = {}
 	function view.show(x, y, z)
 		local out = { camera = {}, mark = {} }
+		local distance = nil
 		local okC, err = pcall(function()
 			local cam = api.gui.camera
 			local cd = cam.getCameraData()
+			distance = cd.z
 			-- x and y only: the distance, the angle and the pitch as they are
 			-- (spec 15.1 the filled point 24)
 			cam.setCameraData(api.type.Vec5f.new(x, y, cd.z, cd.w, cd.q))
@@ -50,11 +55,15 @@ local function build()
 			out.camera.read = { x = back.x, y = back.y }
 		end)
 		if not okC then out.camera.error = tostring(err) end
+		local pts, radius = markMod.points(x, y, z, distance)
 		local okM, errM = pcall(function()
-			api.util.debug.draw.point(api.type.Vec3f.new(x, y, (z or 0) + 2),
-				api.type.Vec3f.new(MARK_COLOR[1], MARK_COLOR[2], MARK_COLOR[3]), MARK_LAYER)
+			local color = api.type.Vec3f.new(MARK_COLOR[1], MARK_COLOR[2], MARK_COLOR[3])
+			for _, q in ipairs(pts) do
+				api.util.debug.draw.point(api.type.Vec3f.new(q.x, q.y, q.z), color, MARK_LAYER)
+			end
 		end)
-		out.mark = { drawn = okM, pos = { x = x, y = y, z = z }, layer = MARK_LAYER, why = not okM and tostring(errM) or nil }
+		out.mark = { drawn = okM, pos = { x = x, y = y, z = z }, layer = MARK_LAYER, points = #pts, radius = radius,
+			why = not okM and tostring(errM) or nil }
 		return out
 	end
 	function view.clear()
@@ -135,7 +144,14 @@ local function build()
 
 	local Body = react.RegisterRecipe("IwbDialogBody", function(p)
 		local rev = react.useState(0)
-		redraw = function() rev:set(rev:old() + 1) end
+		-- a closed body's state is expired, and its old() then writes a stack
+		-- traceback to the log even inside pcall (IWB-D, E-20261208-iwb-second):
+		-- close() and open() drop this redraw, and an expired one does nothing
+		-- (base checks hasExpired before old() the same way, construction.tl 4623)
+		redraw = function()
+			if rev:hasExpired() then return end
+			rev:set(rev:old() + 1)
+		end
 		-- the probe's commands are taken while the dialog is open too
 		bridge.host(react, function() return opened and opened.gameCtx or nil end)
 		local ok, out = guard.call("render IwbDialogBody", function()
@@ -193,18 +209,14 @@ local function build()
 			end
 			-- 6. the buttons
 			if ev.mode == "new" or ev.mode == "existing" then
-				local b = session.buttons(s)
 				local tips = { nobus = T("IWB_NO_BUS_MODEL"), nothing = T("IWB_TIP_NOTHING") }
-				local function button(which, key, class)
-					local st = b[which]
-					if not st.shown then return nil end
-					return builtin.Button{ meta = { class = class, enabled = st.enabled, tooltip = tips[st.why] },
-						content = txt(T(key)), onClick = guard.wrap("press " .. which, function() press(which) end) }
-				end
+				-- the shown buttons in order, from session (IWB-C: not a table
+				-- literal with nils in it, where ipairs stopped at the first)
 				local bs = {}
-				for _, x in ipairs({ button("create", "IWB_CREATE", "primary"), button("add", "IWB_ADD", "primary"),
-					button("replace", "IWB_REPLACE", "secondary") }) do
-					if x then bs[#bs + 1] = x end
+				for _, d in ipairs(session.buttonRow(s)) do
+					local which = d.which
+					bs[#bs + 1] = builtin.Button{ meta = { class = d.class, enabled = d.enabled, tooltip = tips[d.why] },
+						content = txt(T(d.key)), onClick = guard.wrap("press " .. which, function() press(which) end) }
 				end
 				add(row(bs))
 			end
@@ -231,6 +243,9 @@ local function build()
 		local had = session.close(deps)
 		opened = nil
 		changed()
+		-- the body is gone with the window: its redraw must not run again
+		-- (a second guard: redraw's hasExpired check alone keeps old() off)
+		redraw = function() end
 		return had
 	end
 
@@ -240,7 +255,7 @@ local function build()
 		return builtin.Window{ meta = { class = "iwb-window" }, id = WINDOW_ID,
 			title = T("IWB_TITLE", { industry = s and s.industryName or "" }), closable = true, movable = true,
 			onClose = onClose, content = builtin.BoxLayout{ orientation = V, children = { Body{} } },
-			initialX = 0.5, initialY = 0.5, autoFocusOnBecomingVisible = true }
+			initialX = 1, initialY = 0.5, autoFocusOnBecomingVisible = true }
 	end)
 
 	-- Opens the dialog for an industry (the section's button, the probe's
@@ -248,6 +263,9 @@ local function build()
 	local function open(gameCtx, industry)
 		local windows = windowsOf(gameCtx)
 		if not windows then error("no window container") end
+		-- the old body's redraw goes before its window does (IWB-D); the new
+		-- body sets its own when it is drawn
+		redraw = function() end
 		windows.removeAllWindows(Window)
 		replaceDialog.close(windows)
 		deps.isEditor = editor()

@@ -21,9 +21,17 @@ function data()
 	-- on); not in default_colors under that name in the kit's list
 	local WARNING = { 0.855, 0.647, 0.125, 1 }
 
-	-- the dialog: base's dialog width 440, its middle at the screen's middle
-	-- (dialog.lua places it at 0.5 / 0.5; guideline §12.2)
-	add("Window!iwb-window", { minSize = { 440, -1 }, maxSize = { 440, -1 }, anchorPoint = { 0.5, 0.5 } })
+	-- the dialog: base's dialog width 440. Not at the screen's middle: the
+	-- camera puts the home stop and its mark there, and a dialog there hid
+	-- them (E-20261208-iwb-second). Right of the middle, just left of the
+	-- industry window: dialog.lua opens it at 1 / 0.5 with the anchor at its
+	-- right middle, and the right margin keeps it off base's entity window
+	-- (anchor top right, width 450, right margin 30: entity_window_sizes.lua
+	-- WindowFullWidth, WindowMargins; entity_window.css.lua) with 15 between.
+	-- On a screen under about 1900 UI px wide it reaches the middle again.
+	local ENTITY_W, ENTITY_MARGIN, GAP = 450, 30, 15
+	add("Window!iwb-window", { minSize = { 440, -1 }, maxSize = { 440, -1 }, anchorPoint = { 1, 0.5 },
+		margin = { 0, ENTITY_MARGIN + ENTITY_W + GAP, 0, 0 } })
 	add("Window!iwb-window Window::Content", { padding = { 8, 8, 8, 8 } })
 	add("TextView!iwb-text", { textAutoWrap = true })
 	add("R::Component!iwb-row", { margin = { 4, 0, 4, 0 } })

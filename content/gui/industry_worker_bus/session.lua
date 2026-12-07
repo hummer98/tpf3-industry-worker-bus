@@ -109,6 +109,29 @@ function M.buttons(s)
 	return pick.buttons(s and s.ev, s and s.busy)
 end
 
+-- The dialog's button row, left to right (spec 4).
+M.BUTTON_ROW = {
+	{ which = "create", key = "IWB_CREATE", class = "primary" },
+	{ which = "add", key = "IWB_ADD", class = "primary" },
+	{ which = "replace", key = "IWB_REPLACE", class = "secondary" },
+}
+
+-- The buttons the dialog shows, in BUTTON_ROW's order: { which, key,
+-- class, enabled, why }, the hidden ones left out. A list without holes:
+-- the dialog once put nil (a hidden button) in a table literal and ipairs
+-- stopped there, so a line's dialog showed no button at all (IWB-C).
+function M.buttonRow(s)
+	local b = M.buttons(s)
+	local out = {}
+	for _, d in ipairs(M.BUTTON_ROW) do
+		local st = b[d.which]
+		if st and st.shown then
+			out[#out + 1] = { which = d.which, key = d.key, class = d.class, enabled = st.enabled, why = st.why }
+		end
+	end
+	return out
+end
+
 -- The result line (spec 10.2) of a finished press.
 local function resultOf(s, r, deps)
 	local why = r.why

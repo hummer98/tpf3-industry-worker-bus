@@ -37,6 +37,7 @@ text.CLASS = { yellow = "iwb-warn", grey = "iwb-grey", plain = "iwb-plain" }
 text.COLOR = {
 	IWB_NO_HOMESTOP = "yellow",
 	IWB_NO_ROAD = "yellow",
+	IWB_NO_ROAD_ONE = "yellow",
 	IWB_NODEPOT = "yellow",
 	IWB_NO_BUS_MODEL = "grey",
 	IWB_DID_CREATE = "plain",

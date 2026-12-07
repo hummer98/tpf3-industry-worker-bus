@@ -23,8 +23,9 @@ All notable changes to Industry Worker Bus are recorded here. The format follows
 - When the industry already has a bus line: its name, its buses by model and
   the oldest bus's age; "Add buses" and "Replace" (every bus, after a
   confirmation).
-- On opening, the camera moves to the chosen stop and a mark is drawn on it
-  (the mark is cleared when the dialog closes).
+- On opening, the camera moves to the chosen stop and a blue ring is drawn
+  around it (cleared when the dialog closes). The dialog opens right of the
+  middle, beside the industry window, so that the stop stays in sight.
 - Yellow notes when no stop has residents, when the nearest stops are not
   linked by road, and when no road depot reaches the line; no stop and no
   depot is ever built.

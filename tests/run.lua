@@ -1700,6 +1700,249 @@ test("IWB-1 regression: guard.call and guard.wrap keep the values and their coun
 	guard.reset()
 end)
 
+------------------------------------------------------------------------
+-- E-20261208-iwb-second: IWB-C, IWB-D, the mark, the singular note
+------------------------------------------------------------------------
+
+-- the dialog.lua module on a fake builtin and react: each widget is its
+-- table with _w = its name; useState hands the state the test chose
+local function fakeDialog()
+	local F = { old = 0, expiredOld = 0, windows = { added = 0 } }
+	-- only what game_read touches before its pcalls (read.name)
+	_G.api = { engine = { util = {} }, gui = { game = {} } }
+	local builtin = { type = { Orientation = { Vertical = "V", Horizontal = "H" } } }
+	setmetatable(builtin, { __index = function(_, k)
+		return function(t) t = t or {}; t._w = k; return t end
+	end })
+	function F.newState()
+		local st = { v = 0, expired = false }
+		function st:old()
+			if self.expired then F.expiredOld = F.expiredOld + 1; error("state expired") end
+			F.old = F.old + 1
+			return self.v
+		end
+		function st:set(v) self.v = v end
+		function st:hasExpired() return self.expired end
+		return st
+	end
+	F.state = F.newState()
+	local react = {
+		RegisterRecipe = function(name, fn) F[name] = fn; return fn end,
+		RegisterWrapperRecipe = function(name, b, fn) F[name] = fn; return { recipe = name } end,
+		useState = function() return F.state end,
+		onStepTimer = function() end, enqueueJoin = function() end,
+	}
+	_G.ug_require = function(name)
+		if name == "::/gui/main/builtin.lua" then return builtin end
+		if name == "::/gui/main/react.lua" then return react end
+		error("no " .. name)
+	end
+	local w = F.windows
+	function w.removeAllWindows() end
+	function w.addSingletonWindow() w.added = w.added + 1 end
+	function w.moveSingletonWindowToFront() end
+	function w.removeWindow() end
+	F.gameCtx = { windowContainer = { get = function() return { getApi = function() return w end } end } }
+	package.loaded[P .. "dialog.lua"] = nil
+	F.module = require(P .. "dialog.lua").get()
+	-- the body's draw: the children of its BoxLayout
+	function F.render() return F.IwbDialogBody({}) end
+	function F.buttons()
+		local out = {}
+		local function walk(n)
+			if type(n) ~= "table" then return end
+			if n._w == "Button" then out[#out + 1] = n.content.text end
+			for _, k in ipairs({ "children", "layout", "content" }) do
+				local c = n[k]
+				if type(c) == "table" then
+					if c._w then walk(c) else for _, x in ipairs(c) do walk(x) end end
+				end
+			end
+		end
+		walk(F.render())
+		return out
+	end
+	function F.done()
+		_G.ug_require = nil
+		_G.api = nil
+		package.loaded[P .. "dialog.lua"] = nil
+		require(P .. "bridge.lua")._reset()
+		session._reset()
+	end
+	return F
+end
+
+-- the game's deps swapped for the fakes (dialog.lua hands its deps table out)
+local function useWorld(F, W, B)
+	local d = deps(W, B or fakeBuilder(W), { view = { show = function() return {} end, clear = function() end } })
+	for k, v in pairs(d) do F.module.deps[k] = v end
+	F.module.deps.isEditor = nil
+	return F.module.deps
+end
+
+test("IWB-C: a line's dialog shows 足す and 入れ替える, a new one 路線を作る only", function()
+	local W = basic()
+	local s = session.open(100, deps(W))
+	eq(s.ev.mode, "new")
+	local row = session.buttonRow(s)
+	eq(#row, 1)
+	eq(row[1].which, "create")
+	eq(row[1].key, "IWB_CREATE")
+	eq(row[1].enabled, true)
+	-- made: the dialog is the line's now
+	local d = deps(W)
+	s = session.open(100, d)
+	session.press(s, "create", d)
+	s = session.current()
+	eq(s.ev.mode, "existing")
+	row = session.buttonRow(s)
+	eq(#row, 2, "add and replace, though create (the first) is hidden")
+	eq(row[1].which, "add")
+	eq(row[1].class, "primary")
+	eq(row[2].which, "replace")
+	eq(row[2].class, "secondary")
+	eq(row[2].enabled, true)
+	-- nostop: no button at all
+	local W2 = fresh()
+	local a = stop(W2, 100, { 5 })
+	W2.noroad[a] = true
+	eq(#session.buttonRow(session.open(100, deps(W2))), 0)
+	eq(#session.buttonRow(nil), 0)
+end)
+
+test("IWB-C: the dialog's body draws the line's two buttons (dialog.lua)", function()
+	local F = fakeDialog()
+	local ok, err = pcall(function()
+		local W = basic()
+		local d = useWorld(F, W)
+		F.module.open(F.gameCtx, 100)
+		local b = F.buttons()
+		eq(#b, 1)
+		eq(b[1], "IWB_CREATE")
+		session.press(session.current(), "create", d)
+		eq(session.current().ev.mode, "existing")
+		b = F.buttons()
+		eq(#b, 2, "the line's buttons are drawn")
+		eq(b[1], "IWB_ADD")
+		eq(b[2], "IWB_REPLACE")
+	end)
+	F.done()
+	if not ok then error(err, 0) end
+end)
+
+test("IWB-D: open after close does not call old() on the closed body's state", function()
+	local F = fakeDialog()
+	local ok, err = pcall(function()
+		local W = basic()
+		useWorld(F, W)
+		F.module.open(F.gameCtx, 100)
+		F.render()
+		local before = F.state
+		F.module.close()
+		-- the window is gone: the game expires its body's state
+		before.expired = true
+		F.state = F.newState()
+		F.module.open(F.gameCtx, 100)
+		eq(F.expiredOld, 0, "old() on the closed body's state (the game logs a stack traceback)")
+		-- the new body redraws again once drawn
+		F.render()
+		local n = F.old
+		F.module.close()
+		truthy(F.old > n, "close still redraws the open body")
+		-- an expired state is skipped even when its redraw is still set: the
+		-- title's × may take the window (and its state) before onClose runs
+		F.module.open(F.gameCtx, 100)
+		F.render()
+		F.state.expired = true
+		F.module.close()
+		eq(F.expiredOld, 0, "old() on an expired state at close")
+	end)
+	F.done()
+	if not ok then error(err, 0) end
+end)
+
+test("no table literal with calls is handed to ipairs in the mod's Lua (IWB-C)", function()
+	local p = assert(io.popen("find '" .. root .. "/content' -name '*.lua'"))
+	local bad = {}
+	for path in p:lines() do
+		-- the whole file without comments: the literal may span lines (as
+		-- dialog.lua's did)
+		local lines = {}
+		for line in io.lines(path) do lines[#lines + 1] = (line:gsub("%-%-.*$", "")) end
+		local code = table.concat(lines, "\n")
+		for args in code:gmatch("ipairs%s*%(%s*(%b{})") do
+			if args:find("%(") then bad[#bad + 1] = path:sub(#root + 2) .. ": " .. args:sub(1, 60) end
+		end
+	end
+	p:close()
+	eq(#bad, 0, "ipairs over a literal that may hold nil at " .. table.concat(bad, ", "))
+end)
+
+test("the mark: a dot on the stop and a ring that follows the camera's distance", function()
+	local mark = require(P .. "mark.lua")
+	local pts, r = mark.points(100, 200, 5, 1800)
+	eq(pts[1].x, 100)
+	eq(pts[1].y, 200)
+	eq(pts[1].z, 5 + mark.LIFT)
+	truthy(math.abs(r - 27) < 1e-9, "1800 -> 27 m")
+	truthy(#pts > 50 and #pts <= mark.MAX_POINTS, "a ring of points: " .. #pts)
+	-- the ring's points are r (or r + SPACING) from the stop, no gap wider than about SPACING
+	for i = 2, #pts do
+		local dd = math.sqrt((pts[i].x - 100) ^ 2 + (pts[i].y - 200) ^ 2)
+		truthy(math.abs(dd - r) < 1e-6 or math.abs(dd - r - mark.SPACING) < 1e-6, "on a ring: " .. dd)
+	end
+	truthy(math.abs(pts[2].x - pts[3].x) + math.abs(pts[2].y - pts[3].y) <= mark.SPACING * 1.5, "close together")
+	-- near and far: clamped, never over MAX_POINTS
+	local _, rNear = mark.points(0, 0, 0, 100)
+	eq(rNear, mark.RADIUS_MIN)
+	local far, rFar = mark.points(0, 0, 0, 100000)
+	eq(rFar, mark.RADIUS_MAX)
+	truthy(#far <= mark.MAX_POINTS, "at most MAX_POINTS: " .. #far)
+	-- no distance (the camera not read), no position
+	local _, rNil = mark.points(0, 0, nil, nil)
+	eq(rNil, mark.RADIUS_MIN)
+	local nan = 0 / 0
+	local _, rNan = mark.points(0, 0, 0, nan)
+	eq(rNan, mark.RADIUS_MIN)
+	eq(#mark.points(nil, 0, 0, 1800), 0)
+end)
+
+test("the dialog opens right of the middle, off the industry window (iwb.css.lua)", function()
+	local rules = {}
+	package.preload["::/gui/main/stylesheetutil.lua"] = function()
+		return { makeAdder = function(result) return function(sel, props) rules[sel] = props end end }
+	end
+	package.loaded["::/gui/main/stylesheetutil.lua"] = nil
+	local chunk = assert(loadfile(root .. "/content/gui/industry_worker_bus/iwb.css.lua"))
+	chunk()
+	data()
+	local w = rules["Window!iwb-window"]
+	eq(w.anchorPoint[1], 1)
+	eq(w.anchorPoint[2], 0.5)
+	eq(w.margin[2], 30 + 450 + 15, "the entity window's margin and width, and a gap")
+	local f = assert(io.open(root .. "/content/gui/industry_worker_bus/dialog.lua"))
+	local src = f:read("*a")
+	f:close()
+	truthy(src:find("initialX = 1, initialY = 0.5", 1, true), "opened at the right edge, middle height")
+end)
+
+test("IWB_NO_ROAD: one stop has its own (singular) text", function()
+	local W = fresh()
+	local a = stop(W, 100, { 5 })
+	W.noroad[a] = true
+	local notes = pick.notes(pick.evaluate(100, fakeReader(W), {}))
+	eq(notes[1].key, "IWB_NO_ROAD_ONE")
+	eq(notes[1].values.n, 1)
+	eq(text.classOf("IWB_NO_ROAD_ONE"), "iwb-warn")
+	local f = assert(io.open(root .. "/strings.json"))
+	local js = f:read("*a")
+	f:close()
+	truthy(js:find('"IWB_NO_ROAD_ONE": "The nearest bus stop is not linked by road."', 1, true), "en singular")
+	local n = 0
+	for _ in js:gmatch('"IWB_NO_ROAD_ONE"') do n = n + 1 end
+	eq(n, 2, "in ja and en")
+end)
+
 test("IWB-1: no ranged unpack call is left in the mod's Lua", function()
 	local p = assert(io.popen("find '" .. root .. "/content' -name '*.lua'"))
 	local files = {}
