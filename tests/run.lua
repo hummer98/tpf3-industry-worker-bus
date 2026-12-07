@@ -327,6 +327,13 @@ test("test_button_hidden_without_workplaces", function()
 	local b = pick.button(100, fakeReader(W), false)
 	eq(b.shown, false)
 	eq(b.why, "noworkplace")
+	-- capacity 0 is no workplace either (base's addWorkplaces)
+	W.pcs[100] = { type = 2, capacity = 0 }
+	eq(pick.button(100, fakeReader(W), false).why, "noworkplace")
+	-- and nothing else is decided then
+	local ev = pick.evaluate(100, fakeReader(W), {})
+	eq(ev.mode, nil)
+	eq(ev.busChoice, nil)
 end)
 
 test("test_open_again_keeps_one_dialog", function()
@@ -1178,6 +1185,121 @@ test("the camera moves at open only, not after a press", function()
 	eq(shown[1][1], 300)
 	session.press(s, "create", d)
 	eq(#shown, 1, "not moved again")
+end)
+
+------------------------------------------------------------------------
+-- review fixes
+------------------------------------------------------------------------
+
+-- base's DialogWindow calls onClose before a choice's onClick
+-- (dialog_react_util.tl 89-94): "入れ替える" must still replace
+test("replace dialog: a click runs onClose first, and 入れ替える still replaces (review H1)", function()
+	local REC = {}
+	_G.ug_require = function(name)
+		if name == "::/gui/menu/dialog_react_util.tl" then return { DialogWindow = REC } end
+		error("no " .. name)
+	end
+	package.loaded[P .. "replace_dialog.lua"] = nil
+	local rd = require(P .. "replace_dialog.lua")
+	local shown = nil
+	local windows = { addWindow = function(r, key, params) shown = params end, removeWindow = function() shown = nil end }
+	local function click(i)
+		local params = shown
+		params.onClose()
+		if params.choices[i].onClick then params.choices[i].onClick() end
+	end
+	-- through the session, as dialog.lua wires it
+	local W, g = basic()
+	line(W, 50, { g, 120 }, { { models = { 11 }, purchase = 5 }, { models = { 11 }, purchase = 6 } })
+	local B = fakeBuilder(W)
+	local d = deps(W, B)
+	local s = session.open(100, d)
+	session.press(s, "replace", d)
+	local function openIt()
+		return rd.open(windows, { title = "t", text = s.confirm.text, ok = "ok", cancel = "cancel" },
+			function() session.confirmReplace(s, d) end, function() session.cancelReplace(s) end)
+	end
+	truthy(openIt())
+	click(1)
+	eq(B.count("replace"), 2, "replaced after the click order of base's dialog")
+	-- "やめる": nothing replaced, the question gone
+	session.press(s, "replace", d)
+	truthy(openIt())
+	click(2)
+	eq(B.count("replace"), 2)
+	eq(s.confirm, nil)
+	-- a click outside: onClose alone, nothing replaced
+	session.press(s, "replace", d)
+	truthy(openIt())
+	shown.onClose()
+	eq(B.count("replace"), 2)
+	-- the probe's confirm takes the window down, then replaces
+	session.press(s, "replace", d)
+	truthy(openIt())
+	truthy(rd.confirm())
+	eq(shown, nil, "the question is not left on the screen")
+	eq(B.count("replace"), 4)
+	_G.ug_require = nil
+end)
+
+test("bridge: a request an earlier Lua state ran is not run again (review M3)", function()
+	package.loaded[P .. "bridge.lua"] = nil
+	local bridge = require(P .. "bridge.lua")
+	local proto = require(P .. "proto.lua")
+	local data = {}
+	bridge.env = { getData = function(k) return data[k] end, setData = function(k, v) data[k] = v return true end,
+		wallTime = function() return 1000 end }
+	data[proto.REQ_KEY] = { requests = { { seq = 5, op = "press", args = { button = "create" }, wall = 990 },
+		{ seq = 6, op = "press", args = { button = "add" }, wall = 995 } } }
+	data[proto.REP_KEY] = { reports = { { seq = 5, op = "press", result = { sent = true } } } }
+	local pressed = {}
+	bridge.setController({ press = function(b) pressed[#pressed + 1] = b return { sent = true } end,
+		snapshot = function() return { dialogs = 0 } end })
+	bridge.poll(nil)
+	bridge.poll(nil)
+	eq(#pressed, 1)
+	eq(pressed[1], "add", "only the request not reported yet")
+	truthy(proto.findReport(data[proto.REP_KEY], 5), "the earlier report kept")
+	truthy(proto.findReport(data[proto.REP_KEY], 6))
+	-- a request from a clock far ahead is stale too
+	eq(proto.stale({ wall = 5000 }, 1000), true)
+	eq(proto.stale({ wall = 1100 }, 1000), false)
+end)
+
+test("closing and opening again while the answer waits stays busy (review M4)", function()
+	local W = basic()
+	local B = fakeBuilder(W, nil, true)
+	local d = deps(W, B)
+	local s = session.open(100, d)
+	session.press(s, "create", d)
+	session.close(d)
+	local s2 = session.open(100, d)
+	eq(s2.busy, true)
+	eq(session.press(s2, "create", d).why, "busy")
+	B.flush()
+	eq(B.count("create"), 1)
+	eq(s2.busy, false)
+	eq(s2.lastResult.line, 700, "the open dialog shows the result")
+	eq(s2.ev.mode, "existing")
+	-- another industry is not held up
+	session._reset()
+end)
+
+test("game_read.clockMs times on one clock (review M2)", function()
+	local now = 0
+	_G.api = { type = { Clock = { new = function()
+		local made = now
+		return { getTime = function() return now - made end }
+	end } } }
+	package.loaded[P .. "game_read.lua"] = nil
+	local read = require(P .. "game_read.lua")
+	now = 5000
+	local t0 = read.clockMs()
+	now = 125000
+	local t1 = read.clockMs()
+	eq(t1 - t0, 120, "120 ms between the readings (µs / 1000)")
+	_G.api = nil
+	package.loaded[P .. "game_read.lua"] = nil
 end)
 
 print(string.format("\n%d passed, %d failed", passes, failures))

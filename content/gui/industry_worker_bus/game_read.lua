@@ -405,8 +405,15 @@ function read.stopNodes(group)
 	return out
 end
 
+-- ms on one clock: api.type.Clock's getTime is the time since that clock
+-- was made (type.d.tl 1892) [ソース], so one clock is made once and the
+-- differences of its readings are timed (a new clock per reading gave 0).
+local clock = nil
 local function clockMs()
-	local ok, t = pcall(function() return api.type.Clock.new():getTime() / 1000 end)
+	local ok, t = pcall(function()
+		if clock == nil then clock = api.type.Clock.new() end
+		return clock:getTime() / 1000
+	end)
 	return ok and type(t) == "number" and t or nil
 end
 read.clockMs = clockMs

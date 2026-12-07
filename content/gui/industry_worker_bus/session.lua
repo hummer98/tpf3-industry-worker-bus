@@ -24,6 +24,11 @@ M.COUNTS = { 1, 2, 3, 4 }
 
 local current = nil
 local serial = 0
+-- the industries whose press waits for the game's answers: { [industry] =
+-- the session that pressed }. A dialog closed and opened again for the
+-- same industry stays busy until those answers came (spec 7.4: no second
+-- line while the first is being made).
+local inflight = {}
 
 local function T(deps, key, values)
 	return (deps.T or text.T)(key, values)
@@ -50,7 +55,7 @@ end
 function M.open(industry, deps)
 	M.close(deps)
 	serial = serial + 1
-	local s = { industry = industry, serial = serial, count = 1, busy = false }
+	local s = { industry = industry, serial = serial, count = 1, busy = inflight[industry] ~= nil }
 	evaluate(s, deps)
 	s.model = s.ev.busChoice and s.ev.busChoice.model or nil
 	local h = s.ev.homeStop
@@ -127,7 +132,12 @@ end
 -- The end of a press: not busy, the result kept (lastResult, the result
 -- line), the decisions made again (the dialog shows the line now, spec 7.1
 -- 5) without moving the camera; the chosen bus kept when still on sale.
-local function finish(s, r, deps, onDone)
+-- When the dialog that pressed was closed and the same industry's dialog
+-- opened again, that one takes the result (it is the one shown).
+local function finish(pressed, r, deps, onDone)
+	if inflight[pressed.industry] == pressed then inflight[pressed.industry] = nil end
+	local s = pressed
+	if pressed.closed and current and current.industry == pressed.industry then s = current end
 	s.busy = false
 	s.lastResult = r
 	local result = resultOf(s, r, deps)
@@ -227,6 +237,7 @@ function M.press(s, which, deps, onDone)
 		return { asked = true, confirm = s.confirm }
 	end
 	s.busy = true
+	inflight[s.industry] = s
 	s.result = nil
 	if which == "create" then pressCreate(s, deps, onDone) else pressAdd(s, deps, onDone) end
 	return { sent = true }
@@ -243,6 +254,7 @@ function M.confirmReplace(s, deps, onDone)
 	local confirm = s.confirm
 	s.confirm = nil
 	s.busy = true
+	inflight[s.industry] = s
 	s.result = nil
 	local buses = {}
 	for _, v in ipairs(ex and ex.buses or {}) do buses[#buses + 1] = v.entity end
@@ -293,6 +305,7 @@ end
 
 function M._reset()
 	current = nil
+	inflight = {}
 	serial = 0
 end
 

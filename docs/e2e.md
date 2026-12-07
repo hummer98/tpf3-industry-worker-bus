@@ -18,7 +18,8 @@ python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus press '{"button": "
 - `state` は、ダイアログが開くときと同じ判定（`pick.lua`、純粋な Lua）を、その場でゲームを読んで回す（`game_read.lua`）。**ダイアログを開いていなくても、ゲームを変える命令を先に送らなくても読める**（D-20261130-15）。ユーザーのゲームでも `--read-only` で使える。
 - ダイアログだけが知っている値（`dialog`・`dialogs`・`view`・`lastResult`）は、ダイアログの側が GUI save data の `hummer_industry_worker_bus.e2e.rep` に書いたものを返す。ダイアログの側が書くのは、開く・選ぶ・押す・答えが返る・閉じる、のときだけ（毎フレームは書かない）。
 - `open`・`choose`・`press`・`close` は、依頼を `hummer_industry_worker_bus.e2e.req` に書き、ダイアログの側（`bridge.lua`）が 0.25 秒ごとに読んで、**ボタンと同じ関数**（`dialog.lua` → `session.lua`）で実行する。依頼を読むのは、通勤バスのセクションのある産業ウィンドウか、ダイアログが開いている間だけ。5 秒以内にだれも取らなければ、依頼を取り下げてエラーにする（先に `tf3ctl window` などで産業ウィンドウを開く）。
-- ロードの直後、ダイアログの側が最初に依頼を読むまでは、セーブに残った前の `dialog` が返ることがある（最初の読みで `open: false` に書き直す）。
+- ロードの直後、ダイアログの側が最初に依頼を読むまでは、セーブに残った前の `dialog` が返ることがある（最初の読みで `open: false` に書き直す）。その最初の読みで、セーブに報告が残っている依頼は済んだものとして扱い、もう一度は実行しない。
+- 答えを待っている間にダイアログを閉じて同じ産業で開き直しても、その産業のボタンは答えが返るまで `busy` のまま。結果は開き直したダイアログの `lastResult` に入る。
 
 ## 命令の一覧
 
@@ -30,12 +31,12 @@ python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus press '{"button": "
 | `result` | `seq`（必須） | reads | 前の命令の報告を seq で読む（答えが `queued` だったとき） |
 | `open` | `industry`（必須） | changes | セクションのボタンと同じ。開いているダイアログは閉じて開き直す |
 | `choose` | `model`・`count`（1〜4）のどちらか・両方 | changes | ComboBox と Segmented Control。`model` は `busChoice.list` にある model id |
-| `press` | `button`: `create`・`add`・`replace` | changes | ボタンを押す。`replace` は確認のダイアログを出し、その「入れ替える」まで押す（答えの `confirm` に確認の本文・台数・型）。押せないとき `sent: false` と `why`。`create`・`add` は送ったところで `sent: true` を返し、結果は `state` の `lastResult` で見る |
+| `press` | `button`: `create`・`add`・`replace` | changes | ボタンを押す。`replace` は確認のダイアログを出し、その「入れ替える」まで押す（確認のダイアログはそこで閉じる。答えの `confirm` に確認の本文・台数・型）。押せないとき `sent: false` と `why`。`create`・`add` は送ったところで `sent: true` を返し、結果は `state` の `lastResult` で見る |
 | `close` | なし | changes | ダイアログの × と同じ |
 
 ## state の欄
 
-- `button`: `shown`、`why`（`editor`・`nobus`・`noworkplace`）。`state` は地図エディタを見分けないので `editor` は出ない（ゲームの窓のセクションだけが見る）。
+- `button`: `shown`、`why`（`nobus`・`noworkplace`）。`noworkplace` は PERSON_CAPACITY が無いか capacity 0（バニラの `addWorkplaces` と同じ）。ウィンドウのセクションは、ほかに他社の産業（`ownershipState` が `Foreign`）でも出さない。地図エディタを見分ける値は産業ウィンドウの params に無く（町ウィンドウにはある）、`state` もセクションも、いまは見分けていない（`editor` は出ない）。
 - `industryStop`: `group`（駅グループ）、`terminals[]`（`station`・`terminal` は 0 起点、`passengers`、`modes` = TransportMode の値）。
 - `mode`: `new`（路線が無い）・`existing`（4.4 の路線がある）・`nostop`（住人のいるバス停が無い）。`button.shown` が false なら無い。
 - `homeStop`: `group`・`name`・`residents`・`dist`（産業からの直線、m）・`path`（`ok`・`unknown`。路線があるときは `line`）・`pos`（`x`・`y`・`z`）・`fromLine`（路線の停留所を出したとき true）。
@@ -45,7 +46,7 @@ python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus press '{"button": "
 - `buttons`: `create`・`add`・`replace` ごとに `shown`・`enabled`・`why`（`busy`・`nobus`・`nothing`・`nostop`・`hidden`）。ダイアログがその産業で開いていて答えを待っているときは `busy`。
 - `notes[]`: 出る注意の行のキー（`IWB_NO_HOMESTOP`・`IWB_NO_ROAD`・`IWB_NODEPOT`・`IWB_NO_BUS_MODEL`）。
 - `errors[]`: 読めなかったもの（`LandUseType.RESIDENTIAL not read`・`residents not read`・`the industry's position not read` など）。
-- `ms`: 判定にかかった時間（`api.type.Clock`）。100 ms を超えたら `[IWB]` の行を 1 回ログに出す。
+- `ms`: 判定にかかった時間（`api.type.Clock` を 1 つ作り、その読みの差）。100 ms を超えたら `[IWB]` の行を 1 回ログに出す。
 - `saved`: その産業の記録の路線（いまも路線のときだけ）。
 - ダイアログの側から: `dialog`（`open`・`industry`・`mode`・`model`・`count`・`busy`・`confirm`（`text`・`n`・`model`）・`stopGroup`・`stopName`・`residents`・`dist`・`busStep`・`line`・`notes[]`・`result`（結果の行のキー））、`dialogs`（開いている数、0 か 1）、`view`（`camera`: `sent`・`read`・`error`、`mark`: `drawn`・`pos`・`layer`・`why`、`cameraNow`: いま読んだカメラの x・y）、`lastResult`（`action`・`line`・`bought`・`wanted`・`replaced`・`refused`・`why`・`error`・`vehicles[]`・`model`）。
 

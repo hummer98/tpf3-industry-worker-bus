@@ -118,7 +118,12 @@ function pick.button(industry, R, isEditor)
 	if isEditor then return { shown = false, why = "editor" }, nil end
 	local stop = pick.industryStop(industry, R)
 	if not stop then return { shown = false, why = "nobus" }, nil end
-	if type(call(R, "personCapacity", industry)) ~= "table" then return { shown = false, why = "noworkplace" }, stop end
+	-- workplaces as base's industry window counts them: a PERSON_CAPACITY
+	-- with capacity above 0 (industry.tl 177-180, state.addWorkplaces)
+	local pc = call(R, "personCapacity", industry)
+	if type(pc) ~= "table" or not ((tonumber(pc.capacity) or 0) > 0) then
+		return { shown = false, why = "noworkplace" }, stop
+	end
 	return { shown = true }, stop
 end
 
@@ -451,7 +456,7 @@ function pick.evaluate(industry, R, opts)
 	local button, stop = pick.button(industry, R, opts.isEditor)
 	ev.button = button
 	ev.industryStop = stop
-	if stop then
+	if stop and button.shown then
 		local own = stop.group
 		local res, why = nil, nil
 		local resRead = false

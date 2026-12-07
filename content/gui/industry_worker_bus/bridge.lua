@@ -91,6 +91,16 @@ local cleared = false
 function bridge.poll(gameCtx)
 	if not cleared then
 		cleared = true
+		-- the requests an earlier Lua state already ran (a load, the UI
+		-- made again): their reports are in the save; not run twice (a
+		-- second "create" would make a second line; BHP's e2e_bridge does
+		-- the same)
+		pcall(function()
+			for _, r in ipairs(proto.reports(bridge.env.getData(proto.REP_KEY))) do
+				handled[r.seq] = true
+				reports = proto.addReport(reports, r)
+			end
+		end)
 		if not (controller and controller.snapshot and (controller.snapshot().dialogs or 0) > 0) then
 			pcall(bridge.clearStale)
 		end

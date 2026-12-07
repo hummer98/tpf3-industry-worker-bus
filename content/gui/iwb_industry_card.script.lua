@@ -5,9 +5,9 @@
 -- (secondary: a pressable thing in a row of values, guideline §15.2); it
 -- opens the dialog (dialog.lua).
 --
--- When the section is shown (spec 3 出る条件): the condition takes the map
--- editor out, as BHP's (params.state.isMapEditor). The other two (a stop
--- buses can use, workplaces: pick.button) read the game, and the condition
+-- When the section is shown (spec 3 出る条件): the condition decides what
+-- the window's params tell without a game call (below). The stop buses
+-- can use (pick.button) reads the game, and the condition
 -- runs where the extension point builds its plugins, a recipe body, which
 -- may be a worker thread where a game call crashed TF3 (remote probe
 -- KNOWN_BEHAVIOR.md). So the plugin decides them in a join (the main
@@ -58,8 +58,20 @@ local function build()
 	end)
 
 	local m = {}
+	-- without game calls (see the header): not another company's industry
+	-- (base shows its boosters only then, industry_eow.script.tl 767), and
+	-- workplaces as base's window counts them (state.addWorkplaces:
+	-- PERSON_CAPACITY capacity above 0, industry.tl 177-180) [ソース]. The
+	-- industry window's state has no isMapEditor (industry_eow.d.tl 4-22;
+	-- the town window's has, BHP's condition reads it there) [ソース]: it
+	-- is read here for when it is there; how the map editor is told apart
+	-- in the industry window is not on record.
 	m.condition = function(params)
-		return not (params.state and params.state.isMapEditor)
+		if params.ownershipState == "Foreign" then return false end
+		local st = params.state
+		if st and st.isMapEditor then return false end
+		if st and st.addWorkplaces == false then return false end
+		return true
 	end
 	m.Plugin = react.RegisterPluginRecipe(industry_eow.IndustryEowExtensionPoint, "IwbIndustryCard", function(params)
 		-- { entity, shown }: decided on the main thread for this industry

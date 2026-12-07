@@ -136,7 +136,8 @@ function proto.findReport(data, seq)
 end
 
 function proto.stale(req, wall)
-	return type(req.wall) == "number" and type(wall) == "number" and wall - req.wall > proto.STALE
+	-- both ways, as BHP's: a request from a game whose clock ran ahead too
+	return type(req.wall) == "number" and type(wall) == "number" and math.abs(wall - req.wall) > proto.STALE
 end
 
 return proto

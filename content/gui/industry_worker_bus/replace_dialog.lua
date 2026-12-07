@@ -43,8 +43,10 @@ end
 
 -- Opens the dialog d (title, text, ok, cancel) on
 -- the window api windows; onOk() runs once when "入れ替える" is pressed,
--- onCancel() when the dialog closes otherwise ("やめる", Esc, a click
--- outside).
+-- onCancel() when "やめる" is pressed (or Esc, which presses it). Base's
+-- DialogWindow calls onClose before a choice's onClick, and onClose
+-- alone for a click outside (dialog_react_util.tl 40-46, 89-94) [ソース],
+-- so onClose must not cancel: it would run before "入れ替える".
 -- true when the window went up; false and why when not (no window api,
 -- base's dialog not found, the call failed): the caller says so and
 -- replaces nothing (the spec: no other form is made).
@@ -70,11 +72,14 @@ function M.open(windows, d, onOk, onCancel)
 			onClose = function()
 				if current == me then current = nil end
 				pcall(windows.removeWindow, r, M.KEY)
-				if not me.done and type(onCancel) == "function" then pcall(onCancel) end
 			end,
 			choices = {
 				{ text = d.ok, isSecondary = true, onClick = function() me.confirm() end },
-				{ text = d.cancel },
+				{ text = d.cancel, onClick = function()
+					if me.done then return end
+					me.done = true
+					if type(onCancel) == "function" then pcall(onCancel) end
+				end },
 			},
 			-- Esc presses "やめる"
 			onBackChoiceIndex = 2,
@@ -94,9 +99,14 @@ function M.shown()
 end
 
 -- "入れ替える" pressed (the tests): false when no dialog is open
+-- "入れ替える" pressed without a click (the remote probe's press, the
+-- tests): the window is taken down as a click on it would (base's onClose
+-- first), then the choice runs. false when no dialog is open.
 function M.confirm()
 	local c = current
 	if not c then return false end
+	local r = recipe()
+	if c.windows and r then pcall(c.windows.removeWindow, r, M.KEY) end
 	return c.confirm()
 end
 
