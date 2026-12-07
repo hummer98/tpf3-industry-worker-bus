@@ -1,0 +1,33 @@
+# Changelog
+
+All notable changes to Industry Worker Bus are recorded here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the mod uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html). The mod's
+`revision` in `mod.json` is MAJOR * 10000 + MINOR * 100 + PATCH.
+
+## [Unreleased]
+
+<!-- Before the release: with aom-text, write the README and the mod.io description, and check the texts against base's translation (車庫, 路線マネージャー, 入れ替え). -->
+
+### Added
+- A "Worker bus" section in the industry window (after the boosters) with one
+  button that opens a dialog for that industry. Not shown for industries whose
+  stop takes no buses (fishery, oil platform, sand mine) or that have no
+  workplaces, and not in the map editor.
+- The dialog picks the nearest bus stop of a town with residents in its range
+  that is linked to the industry's own stop by road (up to 10 stops are
+  looked at), and offers the buses on sale (the bus running at that stop, else
+  the bus you bought last, else the quietest) and 1-4 buses (1 at each open).
+- "Make the line": a two-stop bus line from that stop to the industry's own
+  stop, and the buses. The line is kept in the savegame for the industry.
+- When the industry already has a bus line: its name, its buses by model and
+  the oldest bus's age; "Add buses" and "Replace" (every bus, after a
+  confirmation).
+- On opening, the camera moves to the chosen stop and a mark is drawn on it
+  (the mark is cleared when the dialog closes).
+- Yellow notes when no stop has residents, when the nearest stops are not
+  linked by road, and when no road depot reaches the line; no stop and no
+  depot is ever built.
+- Read-only commands for the remote probe (`state`, `saved`, `errors`) that
+  work without the dialog open, and e2e commands (`open`, `choose`, `press`,
+  `close`): docs/e2e.md.

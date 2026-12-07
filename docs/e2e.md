@@ -1,0 +1,58 @@
+# 自動ゲーム内テスト（e2e）と読む口の命令
+
+開発用の注記。プレイヤー向けではない。仕様は industry_worker_bus_spec_20261207.md（11 章）。
+
+remote_probe（hummer_remote_probe）の拡張として、`content/remote_probe_ext.lua` が命令を持つ（remote_probe が `hummer_industry_worker_bus::/remote_probe_ext.lua` として読む）。remote_probe が入っていなければ、このファイルはだれにも読まれない。
+
+```
+python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus                                  # 命令の一覧
+python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus state '{"industry": 15769}' --read-only
+python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus open '{"industry": 15769}'
+python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus choose '{"count": 3}'
+python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus press '{"button": "create"}'
+```
+
+## しくみ
+
+- remote_probe は拡張の命令を GUI スクリプトの Lua の状態で走らせる。ダイアログは react の Lua の状態にあり、そこからは届かない。
+- `state` は、ダイアログが開くときと同じ判定（`pick.lua`、純粋な Lua）を、その場でゲームを読んで回す（`game_read.lua`）。**ダイアログを開いていなくても、ゲームを変える命令を先に送らなくても読める**（D-20261130-15）。ユーザーのゲームでも `--read-only` で使える。
+- ダイアログだけが知っている値（`dialog`・`dialogs`・`view`・`lastResult`）は、ダイアログの側が GUI save data の `hummer_industry_worker_bus.e2e.rep` に書いたものを返す。ダイアログの側が書くのは、開く・選ぶ・押す・答えが返る・閉じる、のときだけ（毎フレームは書かない）。
+- `open`・`choose`・`press`・`close` は、依頼を `hummer_industry_worker_bus.e2e.req` に書き、ダイアログの側（`bridge.lua`）が 0.25 秒ごとに読んで、**ボタンと同じ関数**（`dialog.lua` → `session.lua`）で実行する。依頼を読むのは、通勤バスのセクションのある産業ウィンドウか、ダイアログが開いている間だけ。5 秒以内にだれも取らなければ、依頼を取り下げてエラーにする（先に `tf3ctl window` などで産業ウィンドウを開く）。
+- ロードの直後、ダイアログの側が最初に依頼を読むまでは、セーブに残った前の `dialog` が返ることがある（最初の読みで `open: false` に書き直す）。
+
+## 命令の一覧
+
+| 命令 | 引数 | 札 | すること |
+|---|---|---|---|
+| `state` | `industry`（必須） | reads | 産業のダイアログが決めること（下の欄）。ダイアログは要らない |
+| `saved` | なし | reads | セーブの記録（産業 → この MOD が作った路線）。`lines` の鍵は産業の id の文字列 |
+| `errors` | なし | reads | ダイアログの側が捕まえたエラー（新しい 10 件） |
+| `result` | `seq`（必須） | reads | 前の命令の報告を seq で読む（答えが `queued` だったとき） |
+| `open` | `industry`（必須） | changes | セクションのボタンと同じ。開いているダイアログは閉じて開き直す |
+| `choose` | `model`・`count`（1〜4）のどちらか・両方 | changes | ComboBox と Segmented Control。`model` は `busChoice.list` にある model id |
+| `press` | `button`: `create`・`add`・`replace` | changes | ボタンを押す。`replace` は確認のダイアログを出し、その「入れ替える」まで押す（答えの `confirm` に確認の本文・台数・型）。押せないとき `sent: false` と `why`。`create`・`add` は送ったところで `sent: true` を返し、結果は `state` の `lastResult` で見る |
+| `close` | なし | changes | ダイアログの × と同じ |
+
+## state の欄
+
+- `button`: `shown`、`why`（`editor`・`nobus`・`noworkplace`）。`state` は地図エディタを見分けないので `editor` は出ない（ゲームの窓のセクションだけが見る）。
+- `industryStop`: `group`（駅グループ）、`terminals[]`（`station`・`terminal` は 0 起点、`passengers`、`modes` = TransportMode の値）。
+- `mode`: `new`（路線が無い）・`existing`（4.4 の路線がある）・`nostop`（住人のいるバス停が無い）。`button.shown` が false なら無い。
+- `homeStop`: `group`・`name`・`residents`・`dist`（産業からの直線、m）・`path`（`ok`・`unknown`。路線があるときは `line`）・`pos`（`x`・`y`・`z`）・`fromLine`（路線の停留所を出したとき true）。
+- `candidates[]`: 近い順。`group`・`name`・`dist`・`residents`・`excluded`（`noresidents`・`noroad`・`notchecked`、選ばれたもの・それより遠いものは無し）。選ばれた停留所より遠い候補の `residents` は数えていない（無し）。`checked`: 経路を調べた候補の数。路線があるときは無い（5 章の探索をしない）。
+- `busChoice`: `model`・`step`（1・2・3、売っていなければ 0）・`from`（1・2 は元の車両の entity、3 は騒音の値）・`skipped[]`（`step`・`why` = `none`・`notonsale`）・`list[]`（`model`・`name`・`capacity`・`noise`・`from`）。
+- `existingLine`: `line`・`name`・`all[]`・`models[]`（`model`・`name`・`n`）・`oldest`（`age`・`purchaseTime`・`vehicle`。読めないとき・バス 0 台は無し）・`saved`・`depot`（`depotFor` の答え、無ければ無し）・`buses`（バスの台数）。
+- `buttons`: `create`・`add`・`replace` ごとに `shown`・`enabled`・`why`（`busy`・`nobus`・`nothing`・`nostop`・`hidden`）。ダイアログがその産業で開いていて答えを待っているときは `busy`。
+- `notes[]`: 出る注意の行のキー（`IWB_NO_HOMESTOP`・`IWB_NO_ROAD`・`IWB_NODEPOT`・`IWB_NO_BUS_MODEL`）。
+- `errors[]`: 読めなかったもの（`LandUseType.RESIDENTIAL not read`・`residents not read`・`the industry's position not read` など）。
+- `ms`: 判定にかかった時間（`api.type.Clock`）。100 ms を超えたら `[IWB]` の行を 1 回ログに出す。
+- `saved`: その産業の記録の路線（いまも路線のときだけ）。
+- ダイアログの側から: `dialog`（`open`・`industry`・`mode`・`model`・`count`・`busy`・`confirm`（`text`・`n`・`model`）・`stopGroup`・`stopName`・`residents`・`dist`・`busStep`・`line`・`notes[]`・`result`（結果の行のキー））、`dialogs`（開いている数、0 か 1）、`view`（`camera`: `sent`・`read`・`error`、`mark`: `drawn`・`pos`・`layer`・`why`、`cameraNow`: いま読んだカメラの x・y）、`lastResult`（`action`・`line`・`bought`・`wanted`・`replaced`・`refused`・`why`・`error`・`vehicles[]`・`model`）。
+
+## 最初に読むもの（仕様 14 章。ゲームが要る）
+
+`bhp-indstop-0`（粘土採掘場 15769 → station 15770 → 駅グループ 15782）で、eval（読むだけ）か `state` で:
+
+1. `state '{"industry":15769}'` の `industryStop.group` が 15782 か（construction の `stations` からたどれたか）。`button.why` が `nobus` なら、たどれていない。
+2. `homeStop.path` が `ok` か（`findPathNodeToNode` が産業の乗り場の node で答えたか）。`unknown` なら答えが読めていない。
+3. `errors[]` に `the industry's position not read` が無いか（産業の BOUNDING_VOLUME か construction の transf が読めたか）。
