@@ -1,0 +1,1184 @@
+-- Offline tests for Industry Worker Bus. Run from anywhere:
+--   luajit tests/run.lua
+-- The game is a fake: a small world of tables read through the reader
+-- pick.lua asks (fakeReader), a fake builder (fakeBuilder) and, for the
+-- files that call api directly (game_build.lineFor, the CSS, the remote
+-- probe's commands), a stub api with only what they touch. The test names
+-- are the spec's [単] names (industry_worker_bus_spec_20261207.md).
+
+local root = (arg and arg[0] or "tests/run.lua"):match("^(.*)/tests/[^/]*$") or "."
+
+local loaders = package.loaders or package.searchers
+table.insert(loaders, 2, function(name)
+	local rel = name:match("^hummer_industry_worker_bus::/(.*)$")
+	if rel then return assert(loadfile(root .. "/content/" .. rel)) end
+end)
+
+local failures, passes = 0, 0
+local function test(name, fn)
+	local ok, err = pcall(fn)
+	if ok then
+		passes = passes + 1
+		print("PASS " .. name)
+	else
+		failures = failures + 1
+		print("FAIL " .. name .. "\n     " .. tostring(err))
+	end
+end
+local function eq(a, b, msg)
+	if a ~= b then error((msg or "values differ") .. ": " .. tostring(a) .. " ~= " .. tostring(b), 2) end
+end
+local function truthy(v, msg)
+	if not v then error(msg or "expected a true value", 2) end
+end
+
+local P = "hummer_industry_worker_bus::/gui/industry_worker_bus/"
+local pick = require(P .. "pick.lua")
+local session = require(P .. "session.lua")
+local store = require(P .. "store.lua")
+local text = require(P .. "text.lua")
+local consist = require(P .. "consist.lua")
+
+------------------------------------------------------------------------
+-- the fake world
+------------------------------------------------------------------------
+
+local RES = 0 -- LandUseType.RESIDENTIAL in the fake enum (a value, not a number to rely on)
+
+-- A world: one industry 100 (construction 101, its station 110 in group
+-- 120 that buses stop at, 20 workplaces) at (0, 0), one town 1. Stops are
+-- added with stop(); lines with line().
+local function newWorld()
+	local W = {
+		industries = { [100] = { con = 101, x = 0, y = 0 } },
+		cons = { [101] = { stations = { 110 } } },
+		stationGroup = { [110] = 120 },
+		groups = { [120] = { stations = { 110 }, bus = true, terms = { { { passengers = true, modes = { [3] = true, [4] = true } } } },
+			x = 0, y = 0, z = 0, name = "Clay pit stop" } },
+		pcs = { [100] = { type = 2, capacity = 20 } },
+		towns = { 1 },
+		townStations = { [1] = {} },
+		catch = {},
+		res = {},
+		lines = {},
+		player = {},
+		buses = {},
+		busModels = {},
+		modelNames = {},
+		noroad = {},
+		unknownPath = {},
+		canFindPath = true,
+		ages = {},
+		depot = 900,
+		residentialEnum = RES,
+		paths = 0,
+	}
+	return W
+end
+
+local nextId = 1000
+-- A town stop: group g at distance d along x from the industry, with homes
+-- of n residents in its reach (homes = {n, ...}). opts: street (default
+-- true), rail, cargoOnly, bus (default true), town (default 1).
+local function stop(W, d, homes, opts)
+	opts = opts or {}
+	nextId = nextId + 10
+	local st, g = nextId, nextId + 1
+	W.stationGroup[st] = g
+	W.groups[g] = { stations = { st }, bus = opts.bus ~= false, x = d, y = 0, z = 5, name = opts.name or ("Stop " .. g),
+		kind = { street = opts.street ~= false, rail = opts.rail == true, cargoOnly = opts.cargoOnly == true },
+		terms = { { { passengers = true, modes = { [3] = true } } } } }
+	local town = opts.town or 1
+	table.insert(W.townStations[town], st)
+	W.catch[st] = {}
+	for _, n in ipairs(homes or {}) do
+		nextId = nextId + 1
+		local home = nextId
+		W.pcs[home] = { type = opts.homeType or RES, capacity = n }
+		W.res[home] = n
+		table.insert(W.catch[st], home)
+	end
+	return g, st
+end
+
+-- A line of the player (unless opts.foreign) stopping at the groups, with
+-- vehicles { {models = {...}, purchase, first} }.
+local function line(W, id, groups, vehicles, opts)
+	opts = opts or {}
+	local vs = {}
+	for _, v in ipairs(vehicles or {}) do
+		nextId = nextId + 1
+		vs[#vs + 1] = { entity = v.entity or nextId, models = v.models, purchase = v.purchase, first = v.first or v.purchase }
+	end
+	W.lines[id] = { groups = groups, vehicles = vs, name = opts.name or ("Line " .. id) }
+	if not opts.foreign then W.player[#W.player + 1] = id end
+	return vs
+end
+
+local function contains(list, x)
+	for _, y in ipairs(list or {}) do
+		if y == x then return true end
+	end
+	return false
+end
+
+local function fakeReader(W)
+	local R = {}
+	function R.constructionOf(ind) return W.industries[ind] and W.industries[ind].con or nil end
+	function R.constructionStations(con) return W.cons[con] and W.cons[con].stations or {} end
+	function R.stationGroup(st) return W.stationGroup[st] end
+	function R.groupStations(g) return W.groups[g] and W.groups[g].stations or {} end
+	function R.takesBuses(g) return W.groups[g] and W.groups[g].bus == true end
+	function R.groupTerminals(g) return W.groups[g] and W.groups[g].terms or nil end
+	function R.personCapacity(e) return W.pcs[e] end
+	function R.residentialType() return W.residentialEnum end
+	function R.towns() return W.towns end
+	function R.townStations(t) return W.townStations[t] or {} end
+	function R.stopKind(g) return W.groups[g].kind or { street = true } end
+	function R.catchables(st) return W.catch[st] or {} end
+	function R.residents()
+		if W.resUnread then return nil, "not read" end
+		return W.res
+	end
+	function R.industryPos(ind) return W.industries[ind].x, W.industries[ind].y end
+	function R.groupPos(g) return W.groups[g].x, W.groups[g].y, W.groups[g].z end
+	function R.name(e)
+		if W.groups[e] then return W.groups[e].name end
+		if W.industries[e] then return "Clay pit" end
+		return "?"
+	end
+	function R.stopNodes(g) return { g * 10 } end
+	function R.canFindPath() return W.canFindPath end
+	function R.findPath(from, to)
+		W.paths = W.paths + 1
+		local a, b = from[1] / 10, to[1] / 10
+		if W.noroad[a] or W.noroad[b] then return false end
+		if W.unknownPath[a] or W.unknownPath[b] then return nil end
+		return true
+	end
+	function R.buses() return W.buses end
+	function R.modelIsBus(m) return W.busModels[m] == true end
+	function R.modelName(m) return W.modelNames[m] end
+	function R.playerLines() return W.player end
+	function R.linesAt(g)
+		local out = {}
+		for id, l in pairs(W.lines) do
+			if contains(l.groups, g) then out[#out + 1] = id end
+		end
+		table.sort(out)
+		return out
+	end
+	function R.lineVehicles(l) return W.lines[l] and W.lines[l].vehicles or {} end
+	function R.isLine(e) return W.lines[e] ~= nil end
+	function R.lineName(l) return W.lines[l] and W.lines[l].name end
+	function R.lineStopGroups(l) return W.lines[l] and W.lines[l].groups or {} end
+	function R.age(v)
+		local a = W.ages[v]
+		if a == "error" then error("no age") end
+		return a
+	end
+	function R.depotFor() return W.depot end
+	return R
+end
+
+-- buses on sale: { {id, name, capacity, from, noise} }, sorted as read.buses
+local function onSale(W, list)
+	for _, b in ipairs(list) do
+		W.buses[#W.buses + 1] = b
+		W.busModels[b.id] = true
+		W.modelNames[b.id] = b.name
+	end
+	table.sort(W.buses, function(a, b)
+		if a.capacity ~= b.capacity then return a.capacity > b.capacity end
+		if a.from ~= b.from then return a.from > b.from end
+		return a.id < b.id
+	end)
+end
+
+-- A builder that records what is sent. answers: { create = line or false,
+-- buys = { true, true, "refused" ... } (one per buy; true when missing),
+-- replaces = { true, false ... } }. defer: callbacks wait in B.queue until
+-- B.flush().
+local function fakeBuilder(W, answers, defer)
+	answers = answers or {}
+	local B = { sent = {}, queue = {} }
+	local function later(fn)
+		if defer then B.queue[#B.queue + 1] = fn else fn() end
+	end
+	function B.flush()
+		while #B.queue > 0 do
+			local fn = table.remove(B.queue, 1)
+			fn()
+		end
+	end
+	function B.lineFor(groups)
+		B.sent[#B.sent + 1] = { op = "lineFor", groups = groups }
+		return { stops = groups }, answers.terminals ~= false
+	end
+	function B.createLine(name, lineObj, done)
+		B.sent[#B.sent + 1] = { op = "create", name = name, groups = lineObj.stops }
+		later(function()
+			if answers.create == false then return done(nil, "refused") end
+			local id = answers.create or 700
+			W.lines[id] = { groups = lineObj.stops, vehicles = {}, name = name }
+			W.player[#W.player + 1] = id
+			done(id)
+		end)
+	end
+	local buys = 0
+	function B.buyBus(l, model, x, y, done)
+		buys = buys + 1
+		B.sent[#B.sent + 1] = { op = "buy", line = l, model = model }
+		local a = answers.buys and answers.buys[buys]
+		later(function()
+			if a == nil or a == true then
+				if W.depot == nil then return done(false, "nodepot", {}) end
+				nextId = nextId + 1
+				table.insert(W.lines[l].vehicles, { entity = nextId, models = { model }, purchase = 100 + buys, first = 100 + buys })
+				return done(true, nil, { vehicle = nextId })
+			end
+			done(false, a, { error = a })
+		end)
+	end
+	local reps = 0
+	function B.replaceBus(v, model, done)
+		reps = reps + 1
+		B.sent[#B.sent + 1] = { op = "replace", vehicle = v, model = model }
+		local a = answers.replaces and answers.replaces[reps]
+		later(function()
+			if a == false then return done(false, "refused", { error = "no" }) end
+			done(true, nil, {})
+		end)
+	end
+	function B.count(op)
+		local n = 0
+		for _, s in ipairs(B.sent) do
+			if s.op == op then n = n + 1 end
+		end
+		return n
+	end
+	return B
+end
+
+-- the save data in a table
+local saveData = {}
+store.env = {
+	getData = function(key) return saveData[key] end,
+	setData = function(key, value)
+		saveData[key] = value
+		return true
+	end,
+}
+
+local function deps(W, B, extra)
+	local d = { R = fakeReader(W), B = B or fakeBuilder(W), store = store, T = function(key, values) return text.format(key, values) end }
+	for k, v in pairs(extra or {}) do d[k] = v end
+	return d
+end
+
+local function fresh()
+	session._reset()
+	for k in pairs(saveData) do saveData[k] = nil end
+	return newWorld()
+end
+
+-- a world with one stop of residents and two buses on sale
+local function basic()
+	local W = fresh()
+	local g = stop(W, 300, { 10, 5 })
+	onSale(W, { { id = 11, name = "Bus A", capacity = 30, from = 1940, noise = 40 },
+		{ id = 12, name = "Bus B", capacity = 20, from = 1930, noise = 20 } })
+	return W, g
+end
+
+------------------------------------------------------------------------
+-- 3 the button
+------------------------------------------------------------------------
+
+test("test_button_hidden_without_bus_terminal", function()
+	local W = fresh()
+	-- a fishery: its group takes ships, not buses
+	W.groups[120].bus = false
+	local b = pick.button(100, fakeReader(W), false)
+	eq(b.shown, false)
+	eq(b.why, "nobus")
+	-- a group buses stop at but with no passenger terminal
+	W = fresh()
+	W.groups[120].terms = { { { passengers = false, modes = { [4] = true } } } }
+	b = pick.button(100, fakeReader(W), false)
+	eq(b.why, "nobus")
+	-- the land industry: shown
+	W = fresh()
+	b = pick.button(100, fakeReader(W), false)
+	eq(b.shown, true)
+	eq(b.why, nil)
+end)
+
+test("test_button_hidden_in_editor", function()
+	local W = fresh()
+	local b = pick.button(100, fakeReader(W), true)
+	eq(b.shown, false)
+	eq(b.why, "editor")
+end)
+
+test("test_button_hidden_without_workplaces", function()
+	local W = fresh()
+	W.pcs[100] = nil
+	local b = pick.button(100, fakeReader(W), false)
+	eq(b.shown, false)
+	eq(b.why, "noworkplace")
+end)
+
+test("test_open_again_keeps_one_dialog", function()
+	local W = basic()
+	W.industries[200] = { con = 201, x = 50, y = 0 }
+	W.cons[201] = { stations = { 210 } }
+	W.stationGroup[210] = 220
+	W.groups[220] = { stations = { 210 }, bus = true, terms = { { { passengers = true, modes = { [3] = true } } } }, x = 50, y = 0, z = 0, name = "Mill stop" }
+	W.pcs[200] = { type = 2, capacity = 20 }
+	local cleared = 0
+	local d = deps(W, nil, { view = { show = function() return {} end, clear = function() cleared = cleared + 1 end } })
+	local a = session.open(100, d)
+	local b = session.open(200, d)
+	eq(session.count(), 1)
+	eq(session.current().industry, 200)
+	truthy(a.closed, "the first dialog is closed")
+	eq(b.closed, nil)
+	eq(cleared, 1, "the first dialog's mark is cleared")
+end)
+
+------------------------------------------------------------------------
+-- 4 the dialog
+------------------------------------------------------------------------
+
+test("test_count_default_is_1_and_not_kept", function()
+	local W = basic()
+	local d = deps(W)
+	local s = session.open(100, d)
+	eq(s.count, 1)
+	truthy(session.choose(s, nil, 3))
+	eq(s.count, 3)
+	-- out of range: unchanged
+	eq(session.choose(s, nil, 5), false)
+	eq(s.count, 3)
+	session.close(d)
+	s = session.open(100, d)
+	eq(s.count, 1, "not kept")
+	-- the bus is not kept either
+	local first = s.model
+	session.choose(s, first == 11 and 12 or 11, nil)
+	session.close(d)
+	s = session.open(100, d)
+	eq(s.model, first)
+	eq(session.report(s).count, 1)
+end)
+
+test("test_existing_line_prefers_saved", function()
+	local W, g = basic()
+	line(W, 50, { g, 120 }, { { models = { 11 }, purchase = 5 } })
+	line(W, 60, { g, 120 }, { { models = { 12 }, purchase = 6 } })
+	local R = fakeReader(W)
+	eq(pick.existingLine(120, R, nil).line, 50, "the smallest id without a record")
+	local ex = pick.existingLine(120, R, 60)
+	eq(ex.line, 60)
+	eq(ex.saved, true)
+	eq(#ex.all, 2)
+end)
+
+test("test_existing_line_rows_by_model", function()
+	local W, g = basic()
+	line(W, 50, { g, 120 }, { { models = { 12 }, purchase = 5 }, { models = { 11 }, purchase = 6 }, { models = { 12 }, purchase = 7 },
+		{ models = { 11 }, purchase = 8 }, { models = { 12 }, purchase = 9 } })
+	W.modelNames[13] = "Bus C"
+	W.busModels[13] = true
+	table.insert(W.lines[50].vehicles, { entity = 4242, models = { 13 }, purchase = 1 })
+	local ex = pick.existingLine(120, fakeReader(W), nil)
+	eq(#ex.models, 3)
+	eq(ex.models[1].model, 12)
+	eq(ex.models[1].n, 3)
+	eq(ex.models[2].name, "Bus A", "same count: by name")
+	eq(ex.models[2].n, 2)
+	eq(ex.models[3].name, "Bus C")
+	eq(ex.models[3].n, 1)
+	eq(ex.name, "Line 50")
+	eq(ex.stopGroup, g, "the town's stop: the first that is not the industry's")
+end)
+
+test("test_oldest_age_hidden_without_buses", function()
+	local W, g = basic()
+	local vs = line(W, 50, { g, 120 }, { { models = { 11 }, first = 30, purchase = 30 }, { models = { 11 }, first = 10, purchase = 40 } })
+	W.ages[vs[2].entity] = { age = "3 years", purchaseTime = 10 }
+	local ex = pick.existingLine(120, fakeReader(W), nil)
+	eq(ex.oldest.vehicle, vs[2].entity, "the least purchase time")
+	eq(ex.oldest.age, "3 years")
+	-- the age not read: no row
+	W.ages[vs[2].entity] = "error"
+	eq(pick.existingLine(120, fakeReader(W), nil).oldest, nil)
+	-- a saved line with no bus: no row
+	W = basic()
+	line(W, 70, { g, 120 }, {})
+	ex = pick.existingLine(120, fakeReader(W), 70)
+	eq(ex.line, 70)
+	eq(ex.oldest, nil)
+	eq(#ex.models, 0)
+end)
+
+test("test_existing_line_ignores_trucks_and_empty_hand_lines", function()
+	local W, g = basic()
+	-- a truck model (not a bus) on a line at the industry, and a line drawn
+	-- by hand with no vehicle
+	W.modelNames[90] = "Truck"
+	line(W, 50, { g, 120 }, { { models = { 90 }, purchase = 5 } })
+	line(W, 51, { g, 120 }, {})
+	-- a bus line of another company
+	line(W, 52, { g, 120 }, { { models = { 11 }, purchase = 5 } }, { foreign = true })
+	local R = fakeReader(W)
+	eq(pick.existingLine(120, R, nil), nil)
+	local ev = pick.evaluate(100, R, {})
+	eq(ev.existingLine, nil)
+	eq(ev.mode, "new")
+end)
+
+test("test_existing_line_keeps_saved_empty_line", function()
+	local W, g = basic()
+	line(W, 51, { g, 120 }, {})
+	local ex = pick.existingLine(120, fakeReader(W), 51)
+	eq(ex.line, 51)
+	eq(ex.saved, true)
+	eq(#ex.all, 1)
+	eq(#ex.buses, 0)
+	-- through the session: the store keeps it
+	store.save(100, 51)
+	local s = session.open(100, deps(W))
+	eq(s.ev.mode, "existing")
+	eq(s.ev.existingLine.saved, true)
+	eq(session.buttons(s).replace.enabled, false)
+	eq(session.buttons(s).replace.why, "nothing")
+	eq(session.buttons(s).add.enabled, true)
+end)
+
+------------------------------------------------------------------------
+-- 5 the home stop
+------------------------------------------------------------------------
+
+test("test_pick_nearest_with_residents", function()
+	local W = fresh()
+	local far = stop(W, 800, { 50 })
+	local near = stop(W, 200, { 3 })
+	local mid = stop(W, 400, { 100 })
+	local home, cands = pick.homeStop(100, 120, fakeReader(W), W.res, {})
+	eq(home.group, near, "the nearest with residents, not the one with the most")
+	eq(home.residents, 3)
+	eq(home.path, "ok")
+	eq(cands[1].group, near)
+	eq(cands[2].group, mid)
+	eq(cands[3].group, far)
+	eq(cands[2].excluded, nil)
+end)
+
+test("test_pick_skips_zero_residents", function()
+	local W = fresh()
+	local empty = stop(W, 100, {})
+	-- a commercial building only: no home
+	local shops = stop(W, 150, { 40 }, { homeType = 1 })
+	local homes = stop(W, 500, { 1 })
+	local home, cands = pick.homeStop(100, 120, fakeReader(W), W.res, {})
+	eq(home.group, homes)
+	eq(cands[1].group, empty)
+	eq(cands[1].excluded, "noresidents")
+	eq(cands[2].group, shops)
+	eq(cands[2].excluded, "noresidents")
+	eq(W.paths, 2, "no path looked for to a stop with no residents")
+end)
+
+test("test_pick_skips_noroad", function()
+	local W = fresh()
+	local cut = stop(W, 100, { 10 })
+	local ok = stop(W, 300, { 10 })
+	W.noroad[cut] = true
+	local home, cands = pick.homeStop(100, 120, fakeReader(W), W.res, {})
+	eq(home.group, ok)
+	eq(cands[1].excluded, "noroad")
+end)
+
+test("test_pick_path_unknown_counts_as_connected", function()
+	local W = fresh()
+	local g = stop(W, 100, { 10 })
+	W.unknownPath[g] = true
+	local home = pick.homeStop(100, 120, fakeReader(W), W.res, {})
+	eq(home.group, g)
+	eq(home.path, "unknown")
+	-- no path search at all
+	W = fresh()
+	g = stop(W, 100, { 10 })
+	W.canFindPath = false
+	home = pick.homeStop(100, 120, fakeReader(W), W.res, {})
+	eq(home.group, g)
+	eq(home.path, "unknown")
+	eq(W.paths, 0)
+end)
+
+test("test_pick_checks_at_most_10", function()
+	local W = fresh()
+	local gs = {}
+	for i = 1, 12 do
+		gs[i] = stop(W, i * 100, { 5 })
+		W.noroad[gs[i]] = true
+	end
+	local home, cands, checked = pick.homeStop(100, 120, fakeReader(W), W.res, {})
+	eq(home, nil)
+	eq(checked, 10)
+	eq(W.paths, 20, "2 searches each for 10 candidates")
+	for i = 1, 10 do eq(cands[i].excluded, "noroad") end
+	eq(cands[11].excluded, "notchecked")
+	eq(cands[12].excluded, "notchecked")
+	-- the note says the 10 looked at, not "all"
+	local ev = pick.evaluate(100, fakeReader(W), {})
+	eq(ev.mode, "nostop")
+	local notes = pick.notes(ev)
+	eq(notes[1].key, "IWB_NO_ROAD")
+	eq(notes[1].values.n, 10)
+end)
+
+test("test_pick_excludes_industry_own_stop", function()
+	local W = fresh()
+	-- the industry's own station listed with the town's, with homes in reach
+	table.insert(W.townStations[1], 110)
+	W.catch[110] = {}
+	W.groups[120].kind = { street = false }
+	local g = stop(W, 300, { 4 })
+	local home, cands = pick.homeStop(100, 120, fakeReader(W), W.res, {})
+	eq(home.group, g)
+	for _, c in ipairs(cands) do truthy(c.group ~= 120, "the industry's own group is no candidate") end
+	-- candidates: rail and cargo-only stops are not taken; a non-bus group neither
+	W = fresh()
+	stop(W, 50, { 9 }, { street = false, rail = true })
+	stop(W, 60, { 9 }, { cargoOnly = true })
+	stop(W, 70, { 9 }, { bus = false })
+	local station = stop(W, 80, { 9 }, { street = false })
+	local _, c2 = pick.homeStop(100, 120, fakeReader(W), W.res, {})
+	eq(#c2, 1)
+	eq(c2[1].group, station, "a bus station (no rail) is a candidate")
+end)
+
+test("test_pick_none_when_no_residents", function()
+	local W = fresh()
+	stop(W, 100, {})
+	stop(W, 200, { 0 })
+	local home, cands = pick.homeStop(100, 120, fakeReader(W), W.res, {})
+	eq(home, nil)
+	eq(cands[1].excluded, "noresidents")
+	eq(cands[2].excluded, "noresidents")
+	-- no stop at all
+	W = fresh()
+	home, cands = pick.homeStop(100, 120, fakeReader(W), W.res, {})
+	eq(home, nil)
+	eq(#cands, 0)
+end)
+
+------------------------------------------------------------------------
+-- 6 the bus at open
+------------------------------------------------------------------------
+
+test("test_bus_step1_stop_line", function()
+	local W, g = basic()
+	local vs = line(W, 50, { g, 999 }, { { models = { 12 }, purchase = 5 }, { models = { 11 }, purchase = 3 } })
+	-- a newer bus elsewhere does not count in step 1
+	line(W, 51, { 998 }, { { models = { 11 }, purchase = 99 } })
+	local c = pick.busChoice(g, fakeReader(W))
+	eq(c.step, 1)
+	eq(c.model, 12, "the newest bought at the stop")
+	eq(c.from, vs[1].entity)
+	eq(#c.skipped, 0)
+end)
+
+test("test_bus_step1_ignores_trucks_at_mixed_stop", function()
+	local W, g = basic()
+	-- a truck (not a bus model, not on sale as a bus) newer than the bus
+	W.modelNames[90] = "Truck"
+	line(W, 50, { g, 999 }, { { models = { 90 }, purchase = 50 } })
+	line(W, 51, { g, 998 }, { { models = { 12 }, purchase = 5 } })
+	local c = pick.busChoice(g, fakeReader(W))
+	eq(c.step, 1)
+	eq(c.model, 12)
+end)
+
+test("test_bus_step2_last_bought", function()
+	local W, g = basic()
+	line(W, 51, { 998 }, { { models = { 12 }, purchase = 5 }, { models = { 11 }, purchase = 9 } })
+	local c = pick.busChoice(g, fakeReader(W))
+	eq(c.step, 2)
+	eq(c.model, 11)
+	eq(c.skipped[1].step, 1)
+	eq(c.skipped[1].why, "none")
+	-- purchase times equal: the larger entity
+	W, g = basic()
+	line(W, 51, { 998 }, { { entity = 5001, models = { 12 }, purchase = 5 }, { entity = 5000, models = { 11 }, purchase = 5 } })
+	eq(pick.busChoice(g, fakeReader(W)).model, 12)
+end)
+
+test("test_bus_step3_quietest", function()
+	local W, g = basic()
+	local c = pick.busChoice(g, fakeReader(W))
+	eq(c.step, 3)
+	eq(c.model, 12, "noise 20 before 40")
+	eq(c.from, 20)
+	eq(#c.skipped, 2)
+	eq(#c.list, 2)
+	eq(c.list[1].model, 11, "the list as read.buses sorts it (most seats first)")
+end)
+
+test("test_bus_step3_ties", function()
+	local W = fresh()
+	onSale(W, { { id = 21, name = "A", capacity = 20, from = 1930, noise = 10 },
+		{ id = 22, name = "B", capacity = 30, from = 1920, noise = 10 },
+		{ id = 23, name = "C", capacity = 30, from = 1935, noise = 10 },
+		{ id = 20, name = "D", capacity = 30, from = 1935, noise = 10 } })
+	eq(pick.quietest(W.buses).id, 20, "most seats, newest, smallest id")
+	eq(pick.busChoice(nil, fakeReader(W)).model, 20)
+end)
+
+test("test_bus_negative_score_last", function()
+	local W = fresh()
+	onSale(W, { { id = 31, name = "A", capacity = 20, from = 1930, noise = -1 },
+		{ id = 32, name = "B", capacity = 10, from = 1920, noise = 90 },
+		{ id = 33, name = "C", capacity = 10, from = 1920, noise = nil } })
+	eq(pick.quietest(W.buses).id, 32)
+	-- only negatives: still one is chosen
+	W = fresh()
+	onSale(W, { { id = 31, name = "A", capacity = 20, from = 1930, noise = -1 } })
+	eq(pick.quietest(W.buses).id, 31)
+end)
+
+test("test_bus_skips_not_on_sale", function()
+	local W, g = basic()
+	-- an old bus model (a bus, not on sale now) at the stop and elsewhere
+	W.busModels[5] = true
+	line(W, 50, { g, 999 }, { { models = { 5 }, purchase = 90 } })
+	line(W, 51, { 998 }, { { models = { 5 }, purchase = 95 } })
+	local c = pick.busChoice(g, fakeReader(W))
+	eq(c.step, 3)
+	eq(c.skipped[1].why, "notonsale")
+	eq(c.skipped[2].why, "notonsale")
+	-- a vehicle of two models is no choice either
+	W, g = basic()
+	line(W, 50, { g, 999 }, { { models = { 11, 12 }, purchase = 90 } })
+	c = pick.busChoice(g, fakeReader(W))
+	eq(c.step, 3)
+end)
+
+test("test_bus_empty_list", function()
+	local W = fresh()
+	local g = stop(W, 300, { 10 })
+	local c = pick.busChoice(g, fakeReader(W))
+	eq(c.step, 0)
+	eq(c.model, nil)
+	eq(#c.list, 0)
+	local s = session.open(100, deps(W))
+	local b = session.buttons(s)
+	eq(b.create.enabled, false)
+	eq(b.create.why, "nobus")
+	local found = false
+	for _, n in ipairs(s.notes) do
+		if n.key == "IWB_NO_BUS_MODEL" then
+			found = true
+			eq(n.color, "grey")
+		end
+	end
+	truthy(found, "the grey note")
+	eq(session.press(s, "create", deps(W)).sent, false)
+end)
+
+------------------------------------------------------------------------
+-- 7 the line and the buses
+------------------------------------------------------------------------
+
+-- a stub api for game_build.lineFor (only what it touches)
+local function stubLineApi(assignment)
+	local Stop = {}
+	Stop.new = function() return { stopConfig = {} } end
+	_G.api = {
+		type = {
+			Line = { new = function() return {} end, Stop = Stop, LoadMode = { LOAD_IF_AVAILABLE = 1 } },
+			StationTerminal = { new = function(s, t) return { station = s, terminal = t } end },
+			enum = { TransportMode = { BUS = 3 } },
+			ComponentType = {},
+		},
+		res = { cargoTypeRep = { getPassengerCargoTypeId = function() return 0 end, getAll = function() return { [0] = true } end } },
+		engine = {
+			getComponent = function() return nil end,
+			system = { lineSystem = { getBestLineAssignment = function(entity, l, b)
+				return assignment
+			end } },
+		},
+	}
+end
+
+test("test_line_two_stops_town_then_industry", function()
+	-- the session asks for the town's stop first, then the industry's
+	local W, g = basic()
+	local B = fakeBuilder(W)
+	local d = deps(W, B)
+	local s = session.open(100, d)
+	session.press(s, "create", d)
+	eq(B.sent[1].op, "lineFor")
+	eq(#B.sent[1].groups, 2)
+	eq(B.sent[1].groups[1], g)
+	eq(B.sent[1].groups[2], 120)
+	eq(B.sent[2].op, "create")
+	eq(B.sent[2].name, "IWB_LINE_NAME")
+	-- game_build.lineFor: two stops in that order, each with its terminal
+	stubLineApi({ { station = 0, terminal = 1 }, { station = 0, terminal = 0 } })
+	package.loaded[P .. "game_build.lua"] = nil
+	package.loaded[P .. "game_read.lua"] = nil
+	local build = require(P .. "game_build.lua")
+	local l, ok = build.lineFor({ g, 120 })
+	eq(ok, true)
+	eq(#l.stops, 2)
+	eq(l.stops[1].stationGroup, g)
+	eq(l.stops[2].stationGroup, 120)
+	eq(l.stops[1].terminal, 1)
+	eq(l.stops[1].stopConfig.load[1], true, "passengers loaded")
+	_G.api = nil
+end)
+
+test("test_line_not_sent_without_terminal", function()
+	-- game_build: a stop the game gave no terminal: not ok
+	stubLineApi({ { station = 0, terminal = 0 }, { station = -1, terminal = -1 } })
+	package.loaded[P .. "game_build.lua"] = nil
+	package.loaded[P .. "game_read.lua"] = nil
+	local build = require(P .. "game_build.lua")
+	local _, ok = build.lineFor({ 1, 2 })
+	eq(ok, false)
+	stubLineApi(nil)
+	_, ok = build.lineFor({ 1, 2 })
+	eq(ok, false, "no assignment at all")
+	_G.api = nil
+	eq(build.terminalsSet({ { station = 0, terminal = 0 } }, 2), false, "one stop short")
+	eq(build.terminalsSet({ { station = 0, terminal = 0 }, { station = 1, terminal = 2 } }, 2), true)
+	-- the session sends nothing then
+	local W = basic()
+	local B = fakeBuilder(W, { terminals = false })
+	local d = deps(W, B)
+	local s = session.open(100, d)
+	session.press(s, "create", d)
+	eq(B.count("create"), 0)
+	eq(B.count("buy"), 0)
+	eq(s.lastResult.why, "noterminal")
+	eq(s.result.key, "IWB_WHY_NOTERMINAL")
+	eq(s.busy, false)
+end)
+
+test("test_add_buys_count", function()
+	local W, g = basic()
+	line(W, 50, { g, 120 }, { { models = { 11 }, purchase = 5 } })
+	local B = fakeBuilder(W)
+	local d = deps(W, B)
+	local s = session.open(100, d)
+	eq(s.ev.mode, "existing")
+	session.choose(s, nil, 3)
+	eq(session.press(s, "add", d).sent, true)
+	eq(B.count("buy"), 3)
+	eq(s.lastResult.bought, 3)
+	eq(#W.lines[50].vehicles, 4)
+	eq(s.result.key, "IWB_DID_ADD")
+	-- the dialog shows the line again with 4 buses, the count kept
+	eq(s.ev.existingLine.models[1].n, 4)
+	eq(s.count, 3)
+end)
+
+test("test_add_stops_on_first_failure", function()
+	local W, g = basic()
+	line(W, 50, { g, 120 }, { { models = { 11 }, purchase = 5 } })
+	local B = fakeBuilder(W, { buys = { true, "refused", true, true } })
+	local d = deps(W, B)
+	local s = session.open(100, d)
+	session.choose(s, nil, 4)
+	session.press(s, "add", d)
+	eq(B.count("buy"), 2, "no buy after the refused one")
+	eq(s.lastResult.bought, 1)
+	eq(s.lastResult.why, "refused")
+	eq(s.result.key, "IWB_WHY_REFUSED")
+	eq(s.result.values.n, 3, "not bought: 4 - 1")
+end)
+
+test("test_replace_all_including_same_model", function()
+	local W, g = basic()
+	local vs = line(W, 50, { g, 120 }, { { models = { 11 }, purchase = 5 }, { models = { 12 }, purchase = 6 }, { models = { 11 }, purchase = 7 } })
+	local B = fakeBuilder(W)
+	local d = deps(W, B)
+	local s = session.open(100, d)
+	session.choose(s, 11, nil)
+	local r = session.press(s, "replace", d)
+	eq(r.asked, true, "asks first")
+	eq(B.count("replace"), 0)
+	eq(s.confirm.n, 3)
+	eq(s.confirm.model, 11)
+	eq(s.confirm.text, "IWB_REPLACE_ASK")
+	eq(session.report(s).confirm.n, 3)
+	session.confirmReplace(s, d)
+	eq(B.count("replace"), 3, "the two of the same model too")
+	for i, v in ipairs(vs) do eq(B.sent[#B.sent - 3 + i].vehicle, v.entity) end
+	eq(s.lastResult.replaced, 3)
+	eq(s.result.key, "IWB_DID_REPLACE")
+	eq(s.confirm, nil)
+end)
+
+test("test_replace_ignores_count", function()
+	local W, g = basic()
+	line(W, 50, { g, 120 }, { { models = { 11 }, purchase = 5 }, { models = { 12 }, purchase = 6 } })
+	local B = fakeBuilder(W)
+	local d = deps(W, B)
+	local s = session.open(100, d)
+	session.choose(s, 12, 4)
+	session.press(s, "replace", d)
+	eq(s.confirm.n, 2)
+	session.confirmReplace(s, d)
+	eq(B.count("replace"), 2)
+	eq(B.count("buy"), 0)
+end)
+
+test("test_replace_continues_after_refusal", function()
+	local W, g = basic()
+	line(W, 50, { g, 120 }, { { models = { 11 }, purchase = 5 }, { models = { 11 }, purchase = 6 }, { models = { 11 }, purchase = 7 } })
+	local B = fakeBuilder(W, { replaces = { true, false, true } })
+	local d = deps(W, B)
+	local s = session.open(100, d)
+	session.press(s, "replace", d)
+	session.confirmReplace(s, d)
+	eq(B.count("replace"), 3)
+	eq(s.lastResult.replaced, 2)
+	eq(s.lastResult.refused, 1)
+	eq(s.lastResult.why, "replace")
+	eq(s.result.key, "IWB_WHY_REPLACE")
+	eq(s.result.values.n, 1)
+	eq(s.result.color, "grey")
+end)
+
+test("test_saved_after_create", function()
+	local W = basic()
+	local B = fakeBuilder(W, { create = 777 })
+	local d = deps(W, B)
+	local s = session.open(100, d)
+	eq(s.ev.mode, "new")
+	session.choose(s, nil, 2)
+	session.press(s, "create", d)
+	eq(store.all()[100], 777)
+	eq(s.lastResult.line, 777)
+	eq(s.lastResult.bought, 2)
+	eq(s.lastResult.why, nil)
+	eq(s.result.key, "IWB_DID_CREATE")
+	-- made again as the line's dialog
+	eq(s.ev.mode, "existing")
+	eq(s.ev.existingLine.line, 777)
+	eq(s.ev.existingLine.saved, true)
+	-- the stored keys are strings
+	truthy(saveData[store.KEY].lines["100"] == 777)
+end)
+
+test("test_second_press_before_answer_sends_nothing", function()
+	local W = basic()
+	local B = fakeBuilder(W, nil, true)
+	local d = deps(W, B)
+	local s = session.open(100, d)
+	eq(session.press(s, "create", d).sent, true)
+	eq(s.busy, true)
+	local b = session.buttons(s)
+	eq(b.create.enabled, false)
+	eq(b.create.why, "busy")
+	local r = session.press(s, "create", d)
+	eq(r.sent, false)
+	eq(r.why, "busy")
+	eq(B.count("create"), 1)
+	eq(session.report(s).busy, true)
+	B.flush()
+	eq(s.busy, false)
+	eq(B.count("create"), 1)
+	eq(B.count("buy"), 1)
+end)
+
+test("test_saved_ignores_non_line_id", function()
+	local W, g = basic()
+	store.save(100, 4444) -- an id that is no line now
+	local R = fakeReader(W)
+	eq(store.lineOf(100, R.isLine), nil)
+	eq(store.lineOf(100), 4444, "without the check the record is there")
+	local s = session.open(100, deps(W))
+	eq(s.ev.mode, "new")
+	-- a record that is a line but not at the industry: not taken either
+	line(W, 51, { g }, {})
+	store.save(100, 51)
+	s = session.open(100, deps(W))
+	eq(s.ev.mode, "new")
+	-- junk in the save data
+	saveData[store.KEY] = { lines = { ["x"] = 3, ["7"] = "y", ["8"] = -1 } }
+	eq(next(store.all()), nil)
+end)
+
+------------------------------------------------------------------------
+-- 8 the warnings
+------------------------------------------------------------------------
+
+test("test_nostop_message_and_no_build", function()
+	local W = fresh()
+	stop(W, 100, {})
+	onSale(W, { { id = 11, name = "Bus A", capacity = 30, from = 1940, noise = 40 } })
+	local B = fakeBuilder(W)
+	local cam = 0
+	local d = deps(W, B, { view = { show = function() cam = cam + 1 return {} end, clear = function() end } })
+	local s = session.open(100, d)
+	eq(s.ev.mode, "nostop")
+	eq(s.ev.homeStop, nil)
+	eq(s.notes[1].key, "IWB_NO_HOMESTOP")
+	eq(s.notes[1].color, "yellow")
+	eq(#s.notes, 1)
+	eq(cam, 0, "the camera is not moved")
+	local b = session.buttons(s)
+	eq(b.create.shown, false)
+	eq(session.press(s, "create", d).sent, false)
+	eq(#B.sent, 0)
+	eq(session.report(s).mode, "nostop")
+	eq(session.report(s).notes[1], "IWB_NO_HOMESTOP")
+end)
+
+test("test_noroad_message", function()
+	local W = fresh()
+	local a = stop(W, 100, { 5 })
+	local b = stop(W, 200, { 5 })
+	stop(W, 50, {})
+	W.noroad[a], W.noroad[b] = true, true
+	local ev = pick.evaluate(100, fakeReader(W), {})
+	local notes = pick.notes(ev)
+	eq(#notes, 1)
+	eq(notes[1].key, "IWB_NO_ROAD")
+	eq(notes[1].values.n, 2)
+	eq(notes[1].color, "yellow")
+end)
+
+test("test_nodepot_line_kept_no_bus", function()
+	local W = basic()
+	W.depot = nil
+	local B = fakeBuilder(W, { create = 800 })
+	local d = deps(W, B)
+	local s = session.open(100, d)
+	session.press(s, "create", d)
+	eq(s.lastResult.line, 800)
+	eq(s.lastResult.bought, 0)
+	eq(s.lastResult.why, "nodepot")
+	eq(s.result.key, "IWB_WHY_NODEPOT")
+	eq(store.all()[100], 800, "the line is kept")
+	-- the dialog is the line's now, with the yellow note on the depot
+	eq(s.ev.mode, "existing")
+	eq(s.ev.existingLine.line, 800)
+	eq(s.ev.existingLine.depot, nil)
+	eq(s.notes[1].key, "IWB_NODEPOT")
+	eq(session.buttons(s).add.enabled, true, "add stays pressable")
+end)
+
+test("test_refused_counts_bought", function()
+	local W = basic()
+	local B = fakeBuilder(W, { buys = { true, true, "refused" } })
+	local d = deps(W, B)
+	local s = session.open(100, d)
+	session.choose(s, nil, 4)
+	session.press(s, "create", d)
+	eq(s.lastResult.bought, 2)
+	eq(s.lastResult.why, "refused")
+	eq(#s.lastResult.vehicles, 2)
+	eq(s.result.values.n, 2)
+	eq(s.result.color, "yellow")
+end)
+
+------------------------------------------------------------------------
+-- 11 the read port
+------------------------------------------------------------------------
+
+-- the probe's ctx, as remote_modext hands it (what the ext uses)
+local function probeCtx()
+	local ctx = { timeout = 20, sent = 0 }
+	function ctx.array(t) return t end
+	function ctx.appTime() return 0 end
+	function ctx.defer() return function(res, err) ctx.deferred = { res, err } end end
+	function ctx.sendCommand() ctx.sent = ctx.sent + 1 return false end
+	return ctx
+end
+
+local function loadExt(W)
+	package.loaded["hummer_industry_worker_bus::/remote_probe_ext.lua"] = nil
+	local ext = require("hummer_industry_worker_bus::/remote_probe_ext.lua")
+	local writes = {}
+	ext._test.env.getData = function(key) return saveData[key] end
+	ext._test.env.setData = function(key, value)
+		writes[#writes + 1] = key
+		saveData[key] = value
+		return true
+	end
+	ext._test.env.reader = function() return fakeReader(W) end
+	ext._test.env.camera = function() return nil end
+	return ext, writes
+end
+
+test("test_ext_state_without_dialog", function()
+	local W, g = basic()
+	local ext, writes = loadExt(W)
+	local ctx = probeCtx()
+	local res, err = ext.commands.state.run({ industry = 100 }, ctx)
+	eq(err, nil)
+	truthy(res, "an answer at once")
+	eq(res.button.shown, true)
+	eq(res.homeStop.group, g)
+	eq(res.homeStop.residents, 15)
+	eq(res.homeStop.path, "ok")
+	eq(res.candidates[1].group, g)
+	eq(res.busChoice.step, 3)
+	eq(res.busChoice.model, 12)
+	eq(res.industryStop.group, 120)
+	eq(res.buttons.create.enabled, true)
+	eq(res.dialog.open, false)
+	eq(res.dialogs, 0)
+	eq(#writes, 0, "nothing written")
+	eq(ctx.sent, 0, "no command sent")
+	-- not an industry
+	local r2, e2 = ext.commands.state.run({ industry = 4242 }, ctx)
+	eq(r2, nil)
+	truthy(e2)
+	-- a bad argument
+	local r3, e3 = ext.commands.state.run({ town = 1 }, ctx)
+	eq(r3, nil)
+	truthy(e3:match("takes no argument"))
+end)
+
+test("test_ext_readonly_commands_listed", function()
+	local W = basic()
+	local ext = loadExt(W)
+	for _, n in ipairs({ "state", "saved", "errors", "result" }) do
+		truthy(ext.commands[n], n .. " is listed")
+		eq(ext.commands[n].tag, "reads", n)
+		truthy(type(ext.commands[n].description) == "string" and #ext.commands[n].description > 0)
+	end
+	for _, n in ipairs({ "open", "choose", "press", "close" }) do
+		truthy(ext.commands[n], n .. " is listed")
+		eq(ext.commands[n].tag, "changes", n)
+	end
+	eq(ext.api, 1)
+	-- saved reads the record
+	store.save(100, 51)
+	local res = ext.commands.saved.run({}, probeCtx())
+	eq(res.lines["100"], 51)
+end)
+
+test("test_grey_messages_class", function()
+	for _, k in ipairs({ "IWB_WHY_NOTIME", "IWB_WHY_NOTERMINAL", "IWB_WHY_LINECREATE", "IWB_WHY_REPLACE", "IWB_NO_BUS_MODEL" }) do
+		eq(text.classOf(k), "iwb-grey", k)
+		truthy(text.classOf(k) ~= text.CLASS.yellow, k .. " not yellow")
+	end
+	for _, k in ipairs({ "IWB_NO_HOMESTOP", "IWB_NO_ROAD", "IWB_NODEPOT", "IWB_WHY_NODEPOT", "IWB_WHY_REFUSED", "IWB_WHY_SETLINE" }) do
+		eq(text.classOf(k), "iwb-warn", k)
+	end
+	-- the CSS gives the grey class NeutralLight and the yellow one #daa520
+	local rules = {}
+	package.preload["::/gui/main/stylesheetutil.lua"] = function()
+		return { makeAdder = function(result) return function(sel, props) rules[sel] = props end end }
+	end
+	local chunk = assert(loadfile(root .. "/content/gui/industry_worker_bus/iwb.css.lua"))
+	chunk()
+	data()
+	local grey = rules["TextView!iwb-grey"]
+	truthy(grey, "a rule for the grey class")
+	eq(grey.color[1], 0.702)
+	local warn = rules["TextView!iwb-warn"]
+	truthy(warn, "a rule for the yellow class")
+	eq(warn.color[1], 0.855)
+	-- no "_" in a selector (TF3's CSS reads names as [%a%d%-]+)
+	for sel in pairs(rules) do truthy(not sel:find("_"), "no _ in " .. sel) end
+	data = nil
+end)
+
+test("test_residential_by_enum_only", function()
+	local W, g = basic()
+	-- the enum not read: no home counted, the reason kept
+	W.residentialEnum = nil
+	local errors = {}
+	eq(pick.residentsOf(g, fakeReader(W), W.res, errors), 0)
+	truthy(errors[1] and errors[1]:match("RESIDENTIAL"), "errors say why")
+	local ev = pick.evaluate(100, fakeReader(W), {})
+	eq(ev.mode, "nostop")
+	truthy(#ev.errors >= 1)
+	-- a home whose type is 1 (a number BHP's fallback would take for a home) is not counted
+	W = fresh()
+	local g2 = stop(W, 100, { 7 }, { homeType = 1 })
+	eq(pick.residentsOf(g2, fakeReader(W), W.res, {}), 0)
+	-- the same home counted once when two stations reach it
+	W = fresh()
+	local g3, st = stop(W, 100, { 7 })
+	local st2 = 99999
+	W.groups[g3].stations = { st, st2 }
+	W.catch[st2] = { W.catch[st][1] }
+	eq(pick.residentsOf(g3, fakeReader(W), W.res, {}), 7)
+end)
+
+test("test_residents_nil_counts_none", function()
+	local W = basic()
+	W.resUnread = true
+	local ev = pick.evaluate(100, fakeReader(W), {})
+	eq(ev.mode, "nostop")
+	eq(ev.homeStop, nil)
+	eq(ev.candidates[1].residents, 0)
+	local found = false
+	for _, e in ipairs(ev.errors) do
+		if e:match("residents not read") then found = true end
+	end
+	truthy(found, "errors say the residents were not read")
+	eq(pick.notes(ev)[1].key, "IWB_NO_HOMESTOP")
+end)
+
+------------------------------------------------------------------------
+-- more: the strings and the report
+------------------------------------------------------------------------
+
+test("strings.json: every key in ja and en, the keys the code uses are there", function()
+	local f = assert(io.open(root .. "/strings.json"))
+	local s = f:read("*a")
+	f:close()
+	local keys = {}
+	for k in s:gmatch('"(IWB_[%u_]+)"%s*:') do keys[k] = (keys[k] or 0) + 1 end
+	for k, n in pairs(keys) do eq(n, 2, k .. " in both languages") end
+	for k in pairs(text.COLOR) do truthy(keys[k], k .. " in strings.json") end
+	for _, k in ipairs({ "IWB_CARD_TITLE", "IWB_OPEN", "IWB_TITLE", "IWB_STOP", "IWB_BUS", "IWB_COUNT", "IWB_COUNT_ADD",
+		"IWB_CREATE", "IWB_ADD", "IWB_REPLACE", "IWB_LINE", "IWB_LINE_MODEL", "IWB_LINE_OLDEST", "IWB_LINE_NAME",
+		"IWB_REPLACE_ASK", "IWB_REPLACE_OK", "IWB_REPLACE_CANCEL", "IWB_TIP_NOTHING", "IWB_BUS_ITEM" }) do
+		truthy(keys[k], k .. " in strings.json")
+	end
+end)
+
+test("session.report: the values decided at open", function()
+	local W, g = basic()
+	local s = session.open(100, deps(W))
+	local r = session.report(s)
+	eq(r.open, true)
+	eq(r.industry, 100)
+	eq(r.mode, "new")
+	eq(r.stopGroup, g)
+	eq(r.residents, 15)
+	eq(r.dist, 300)
+	eq(r.busStep, 3)
+	eq(r.count, 1)
+	session.close(deps(W))
+	eq(session.report(s).open, false)
+	eq(session.count(), 0)
+end)
+
+test("the camera moves at open only, not after a press", function()
+	local W = basic()
+	local shown = {}
+	local d = deps(W, nil, { view = { show = function(x, y) shown[#shown + 1] = { x, y } return { camera = { x = x, y = y } } end,
+		clear = function() end } })
+	local s = session.open(100, d)
+	eq(#shown, 1)
+	eq(shown[1][1], 300)
+	session.press(s, "create", d)
+	eq(#shown, 1, "not moved again")
+end)
+
+print(string.format("\n%d passed, %d failed", passes, failures))
+if failures > 0 then os.exit(1) end

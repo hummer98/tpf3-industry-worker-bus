@@ -1,0 +1,15 @@
+{
+    "authors": [
+        {
+            "name": "hummer",
+            "role": "CREATOR"
+        }
+    ],
+    "description": "[English] Draft (to be written with aom-text before the release). A \"Worker bus\" section in the industry window opens a small dialog that runs a bus line from the nearest bus stop with residents in its range to the industry's own stop, and buys the buses. If the industry already has such a line, the dialog adds buses to it or replaces them. No stop and no depot is built.\nStart it in a new game; adding it to a game in progress is not recommended.\nLicense: MIT.\n\n[日本語] 下書き（公開の前に aom-text と直す）。産業ウィンドウの「通勤バス」セクションから小さなダイアログを開き、範囲に住人のいる最寄りのバス停から、その産業の乗り場まで、バスの路線を 1 本引いてバスを買います。路線がすでにあれば、バスを足すか入れ替えます。停留所と車庫は建てません。\n新しいゲームで始めてください。途中での導入はおすすめしません。\nライセンス：MIT。",
+    "name": "Industry Worker Bus",
+    "summary": "Run a bus line from the nearest stop with residents to an industry, so workers come. / 住人のいる最寄りのバス停から産業へ通勤バスの路線を引く。",
+    "tags": [
+        "Script Mod"
+    ],
+    "url": ""
+}

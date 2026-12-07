@@ -1,0 +1,309 @@
+-- Industry Worker Bus: the dialog (spec 4) and the camera and the mark
+-- (spec 9), in react's Lua state. What it shows and what its buttons do
+-- are session.lua's; this file draws them and talks to the game where
+-- only the window can (the window container, the camera, the mark).
+--
+-- A MOD window (builtin.Window, closed by its title's × only), not base's
+-- DialogWindow: that one's text is one TextView, with no place for the
+-- ComboBox and the Segmented Control (spec 4.1, 15.1 the filled point 3).
+-- One at a time (addSingletonWindow; a new open replaces it).
+--
+-- Threads: recipe bodies may run on worker threads, where a game call
+-- crashed TF3 (remote probe KNOWN_BEHAVIOR.md), so the bodies only read
+-- session's tables. The game is read and changed in clicks, in value
+-- changes and in joins (the main thread): open() decides there.
+local P = "hummer_industry_worker_bus::/gui/industry_worker_bus/"
+
+local function build()
+	local builtin = ug_require "::/gui/main/builtin.lua"
+	local react = ug_require "::/gui/main/react.lua"
+	local session = require(P .. "session.lua")
+	local text = require(P .. "text.lua")
+	local read = require(P .. "game_read.lua")
+	local buildMod = require(P .. "game_build.lua")
+	local store = require(P .. "store.lua")
+	local guard = require(P .. "guard.lua")
+	local bridge = require(P .. "bridge.lua")
+	local replaceDialog = require(P .. "replace_dialog.lua")
+	local T = text.T
+	local V, H = builtin.type.Orientation.Vertical, builtin.type.Orientation.Horizontal
+
+	local WINDOW_ID = "iwb-dialog"
+	-- the mark's layer mask (api.util.debug.draw: what the layers mean is
+	-- not on record; S1 tries 1, 2, 4, spec 14)
+	local MARK_LAYER = 1
+	-- base's Info #2d68c4, near (spec 9)
+	local MARK_COLOR = { 0.18, 0.41, 0.77 }
+
+	-- the camera and the mark (spec 9). Main thread.
+	local view = {}
+	function view.show(x, y, z)
+		local out = { camera = {}, mark = {} }
+		local okC, err = pcall(function()
+			local cam = api.gui.camera
+			local cd = cam.getCameraData()
+			-- x and y only: the distance, the angle and the pitch as they are
+			-- (spec 15.1 the filled point 24)
+			cam.setCameraData(api.type.Vec5f.new(x, y, cd.z, cd.w, cd.q))
+			out.camera.sent = { x = x, y = y }
+			local back = cam.getCameraData()
+			out.camera.read = { x = back.x, y = back.y }
+		end)
+		if not okC then out.camera.error = tostring(err) end
+		local okM, errM = pcall(function()
+			api.util.debug.draw.point(api.type.Vec3f.new(x, y, (z or 0) + 2),
+				api.type.Vec3f.new(MARK_COLOR[1], MARK_COLOR[2], MARK_COLOR[3]), MARK_LAYER)
+		end)
+		out.mark = { drawn = okM, pos = { x = x, y = y, z = z }, layer = MARK_LAYER, why = not okM and tostring(errM) or nil }
+		return out
+	end
+	function view.clear()
+		pcall(api.util.debug.draw.clear, MARK_LAYER)
+	end
+
+	-- the builder as session.lua calls it
+	local deps = { R = read, B = buildMod, store = store, T = T, view = view, log = read.log }
+
+	-- the open dialog's game context and the window api it is on
+	local opened = nil
+	-- the body's redraw (set by the body on each draw)
+	local redraw = function() end
+
+	local function changed()
+		pcall(redraw)
+		pcall(bridge.write)
+	end
+
+	local function windowsOf(gameCtx)
+		local w = nil
+		pcall(function() w = gameCtx.windowContainer:get():getApi() end)
+		return w
+	end
+
+	local function txt(s, class)
+		return builtin.TextView{ meta = { class = class or "iwb-text, font-scale-body" }, text = tostring(s or "") }
+	end
+	local function row(children, class)
+		return builtin.Component{ meta = { class = class or "iwb-row" },
+			layout = builtin.BoxLayout{ orientation = H, children = children } }
+	end
+	local function round10(d)
+		if type(d) ~= "number" or d ~= d then return "?" end
+		return string.format("%d", math.floor(d / 10 + 0.5) * 10)
+	end
+
+	-- "入れ替える": base's confirmation dialog first (spec 7.3). After
+	-- (when called by the remote probe's press): "入れ替える" pressed too.
+	local function askReplace(s, alsoConfirm)
+		local r = session.press(s, "replace", deps, changed)
+		if not r.asked then return r end
+		local windows = opened and windowsOf(opened.gameCtx)
+		local d = { title = T("IWB_TITLE", { industry = s.industryName or "" }), text = s.confirm.text,
+			ok = T("IWB_REPLACE_OK"), cancel = T("IWB_REPLACE_CANCEL") }
+		local shown = replaceDialog.open(windows, d, function()
+			session.confirmReplace(s, deps, changed)
+			changed()
+		end, function()
+			session.cancelReplace(s)
+			changed()
+		end)
+		changed()
+		if not shown then
+			session.cancelReplace(s)
+			changed()
+			return { sent = false, why = "noconfirm" }
+		end
+		local confirm = { text = r.confirm.text, n = r.confirm.n, model = r.confirm.model }
+		if alsoConfirm then
+			replaceDialog.confirm()
+			return { sent = true, confirm = confirm }
+		end
+		return { asked = true, confirm = confirm }
+	end
+
+	local function press(which, alsoConfirm)
+		local s = session.current()
+		if not s then return { sent = false, why = "closed" } end
+		if which == "replace" then return askReplace(s, alsoConfirm) end
+		local r = session.press(s, which, deps, changed)
+		changed()
+		return r
+	end
+
+	local Body = react.RegisterRecipe("IwbDialogBody", function(p)
+		local rev = react.useState(0)
+		redraw = function() rev:set(rev:old() + 1) end
+		-- the probe's commands are taken while the dialog is open too
+		bridge.host(react, function() return opened and opened.gameCtx or nil end)
+		local ok, out = guard.call("render IwbDialogBody", function()
+			local s = session.current()
+			if not s then return builtin.BoxLayout{ orientation = V, children = {} } end
+			local ev = s.ev or {}
+			local children = {}
+			local function add(x) children[#children + 1] = x end
+			local notes = s.notes or {}
+			if ev.mode == "new" or ev.mode == "existing" then
+				local h = ev.homeStop
+				-- 1. the stop
+				if h then
+					add(row({ txt(T("IWB_STOP", { stop = h.name, n = h.residents or 0, d = round10(h.dist) })) }))
+				end
+				-- 2. the bus
+				local list = ev.busChoice and ev.busChoice.list or {}
+				if #list > 0 then
+					local items, value = {}, 1
+					for i, b in ipairs(list) do
+						items[#items + 1] = builtin.ComboBoxItem{ value = i,
+							content = txt(T("IWB_BUS_ITEM", { name = b.name, cap = b.capacity })) }
+						if b.model == s.model then value = i end
+					end
+					add(row({ txt(T("IWB_BUS"), "iwb-label, font-scale-body"),
+						builtin.ComboBox{ meta = { class = "iwb-bus" }, items = items, value = value,
+							onValueChange = guard.wrap("bus IwbDialog", function(i)
+								local b = list[i]
+								if b and session.choose(s, b.model, nil) then changed() end
+							end) } }))
+				else
+					add(row({ txt(T("IWB_BUS"), "iwb-label, font-scale-body"), txt(T("IWB_NO_BUS_MODEL"), text.classOf("IWB_NO_BUS_MODEL")) }))
+				end
+				-- 3. the count (1-4, 1 at each open)
+				local buttons = {}
+				for _, c in ipairs(session.COUNTS) do buttons[#buttons + 1] = { meta = {}, content = txt(tostring(c)) } end
+				add(row({ txt(T(ev.mode == "existing" and "IWB_COUNT_ADD" or "IWB_COUNT"), "iwb-label, font-scale-body"),
+					builtin.ToggleButtonGroup{ meta = { class = "iwb-seg" }, buttons = buttons, selected = s.count,
+						onValueChange = guard.wrap("count IwbDialog", function(i)
+							if session.choose(s, nil, i) then changed() end
+						end) } }))
+				-- 4. the line
+				local ex = ev.existingLine
+				if ex then
+					add(row({ txt(T("IWB_LINE", { line = ex.name or "?" })) }))
+					for _, m in ipairs(ex.models or {}) do add(row({ txt(T("IWB_LINE_MODEL", { model = m.name, n = m.n })) })) end
+					if ex.oldest then add(row({ txt(T("IWB_LINE_OLDEST", { age = ex.oldest.age })) })) end
+				end
+			end
+			-- 5. the notes (the grey "no bus on sale" stands on the bus row)
+			for _, n in ipairs(notes) do
+				if n.key ~= "IWB_NO_BUS_MODEL" or not (ev.mode == "new" or ev.mode == "existing") then
+					add(row({ txt(T(n.key, n.values), text.classOf(n.key)) }))
+				end
+			end
+			-- 6. the buttons
+			if ev.mode == "new" or ev.mode == "existing" then
+				local b = session.buttons(s)
+				local tips = { nobus = T("IWB_NO_BUS_MODEL"), nothing = T("IWB_TIP_NOTHING") }
+				local function button(which, key, class)
+					local st = b[which]
+					if not st.shown then return nil end
+					return builtin.Button{ meta = { class = class, enabled = st.enabled, tooltip = tips[st.why] },
+						content = txt(T(key)), onClick = guard.wrap("press " .. which, function() press(which) end) }
+				end
+				local bs = {}
+				for _, x in ipairs({ button("create", "IWB_CREATE", "primary"), button("add", "IWB_ADD", "primary"),
+					button("replace", "IWB_REPLACE", "secondary") }) do
+					if x then bs[#bs + 1] = x end
+				end
+				add(row(bs))
+			end
+			-- 7. the result
+			if s.result then add(row({ txt(T(s.result.key, s.result.values), text.classOf(s.result.key)) })) end
+			return builtin.BoxLayout{ orientation = V, children = children }
+		end)
+		if not ok then
+			return builtin.BoxLayout{ orientation = V, children = { txt(T("IWB_UI_ERROR", { why = guard.shortError(out) }), "iwb-warn") } }
+		end
+		return out
+	end)
+
+	local Window = nil
+
+	-- Closes the dialog (its ×, the probe's close): the replace question
+	-- and the mark go with it (spec 9). Main thread.
+	local function close()
+		local windows = opened and windowsOf(opened.gameCtx)
+		if windows then
+			replaceDialog.close(windows)
+			if Window then pcall(windows.removeAllWindows, Window) end
+		end
+		local had = session.close(deps)
+		opened = nil
+		changed()
+		return had
+	end
+
+	Window = react.RegisterWrapperRecipe("IwbDialog", builtin.Window, function(p)
+		local s = session.current()
+		local onClose = guard.wrap("close IwbDialog", close)
+		return builtin.Window{ meta = { class = "iwb-window" }, id = WINDOW_ID,
+			title = T("IWB_TITLE", { industry = s and s.industryName or "" }), closable = true, movable = true,
+			onClose = onClose, content = builtin.BoxLayout{ orientation = V, children = { Body{} } },
+			initialX = 0.5, initialY = 0.5, autoFocusOnBecomingVisible = true }
+	end)
+
+	-- Opens the dialog for an industry (the section's button, the probe's
+	-- open). Main thread. Returns the dialog's report.
+	local function open(gameCtx, industry)
+		local windows = windowsOf(gameCtx)
+		if not windows then error("no window container") end
+		windows.removeAllWindows(Window)
+		replaceDialog.close(windows)
+		local s = session.open(industry, deps)
+		s.industryName = read.name(industry)
+		opened = { gameCtx = gameCtx, serial = s.serial }
+		-- one small value that changes with each open (BHP's ui.open)
+		windows.addSingletonWindow(Window, { serial = s.serial })
+		pcall(windows.moveSingletonWindowToFront, Window)
+		if type(s.ev.ms) == "number" and s.ev.ms > require(P .. "pick.lua").SLOW_MS then
+			read.log("slow" .. tostring(industry), string.format("deciding for industry %d took %d ms", industry,
+				math.floor(s.ev.ms + 0.5)))
+		end
+		changed()
+		return session.report(s)
+	end
+
+	-- what the remote probe's commands run (bridge.lua)
+	bridge.setController({
+		open = function(gameCtx, industry)
+			if type(industry) ~= "number" then return nil, "no industry" end
+			return open(gameCtx, industry)
+		end,
+		choose = function(model, count)
+			local s = session.current()
+			if not s then return nil, "no dialog open" end
+			if model ~= nil then
+				local found = false
+				for _, b in ipairs(s.ev.busChoice and s.ev.busChoice.list or {}) do
+					if b.model == model then found = true end
+				end
+				if not found then return nil, "model " .. tostring(model) .. " is not in the list (busChoice.list)" end
+			end
+			local c = session.choose(s, model, count)
+			changed()
+			return { changed = c, dialog = session.report(s) }
+		end,
+		press = function(which)
+			if not session.current() then return nil, "no dialog open" end
+			local r = press(which, true)
+			r.dialog = session.report(session.current())
+			return r
+		end,
+		close = function()
+			return { closed = close() }
+		end,
+		snapshot = function()
+			local s = session.current()
+			return { dialog = session.report(s), dialogs = session.count(), view = s and s.view or nil,
+				lastResult = s and s.lastResult or nil }
+		end,
+	})
+
+	return { open = open, close = close, Window = Window, view = view, deps = deps }
+end
+
+local module = nil
+return {
+	get = function()
+		if not module then module = build() end
+		return module
+	end,
+}

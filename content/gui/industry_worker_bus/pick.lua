@@ -1,0 +1,547 @@
+-- Industry Worker Bus: what the dialog decides when it opens (spec 3, 4.4,
+-- 5, 6, 10.1, 10.3), in pure Lua. Every game read goes through a reader R
+-- (game_read.lua in the game, a fake in tests/run.lua), so the same code
+-- runs in the dialog (react's Lua state), in the remote probe's read-only
+-- state command (the GUI script's state) and in the unit tests.
+--
+-- The reader R (each call may give nil when the game does not answer):
+--   R.constructionOf(industry) -> construction       R.constructionStations(con) -> {station}
+--   R.stationGroup(station) -> group                   R.groupStations(group) -> {station}
+--   R.takesBuses(group) -> bool                        R.groupTerminals(group) -> stations[i][j] = {passengers, modes}
+--   R.personCapacity(entity) -> {type, capacity}       R.residentialType() -> LandUseType.RESIDENTIAL
+--   R.towns() -> {town}                                R.townStations(town) -> {station}
+--   R.stopKind(group, station) -> {street, rail, cargoOnly}
+--   R.catchables(station) -> {entity}                  R.residents() -> {[home] = n} | nil, why
+--   R.industryPos(industry) -> x, y                    R.groupPos(group) -> x, y, z
+--   R.name(entity) -> string                           R.stopNodes(group) -> {node}
+--   R.canFindPath() -> bool                            R.findPath(from, to) -> true | false | nil
+--   R.buses() -> {{id, name, capacity, from, noise}}   R.modelIsBus(model) -> bool
+--   R.playerLines() -> {line}                          R.linesAt(group) -> {line}
+--   R.lineVehicles(line) -> {{entity, models, purchase, first}}
+--   R.isLine(entity) -> bool                           R.lineName(line) -> string
+--   R.modelName(model) -> string
+--   R.lineStopGroups(line) -> {group}                  R.age(vehicle) -> {age, purchaseTime}
+--   R.depotFor(line, x, y) -> depot                    R.clockMs() -> ms (optional)
+local consist = require "hummer_industry_worker_bus::/gui/industry_worker_bus/consist.lua"
+
+local pick = {}
+
+-- How many candidates' road links are looked at, nearest first (spec 5.4,
+-- 15.1 the filled point 5; a provisional value, to be set again from the
+-- state command's ms).
+pick.MAX_PATH_CHECKS = 10
+-- A decision slower than this (ms) is logged once (spec 11 ms).
+pick.SLOW_MS = 100
+
+local unpack = table.unpack or unpack
+
+-- R[name](...), guarded: nil when R has no such read or it raised an error
+-- (a read that fails is a read that gives nothing, as BHP's game_read).
+local function call(R, name, ...)
+	local f = R[name]
+	if type(f) ~= "function" then return nil end
+	local packed = { n = 0 }
+	local function keep(...)
+		packed = { n = select("#", ...), ... }
+	end
+	keep(pcall(f, ...))
+	if not packed[1] then return nil end
+	return unpack(packed, 2, packed.n)
+end
+
+local function list(v)
+	return type(v) == "table" and v or {}
+end
+
+local function addError(errors, msg)
+	for _, e in ipairs(errors) do
+		if e == msg then return end
+	end
+	errors[#errors + 1] = msg
+end
+
+------------------------------------------------------------------------
+-- 5.1 the industry's own stop
+------------------------------------------------------------------------
+
+-- The terminals of a group as a flat list: { station, terminal (0-based, as
+-- a line stop has them), passengers, modes (sorted numbers) }.
+local function terminalList(terms)
+	local out = {}
+	for i, st in ipairs(list(terms)) do
+		for j, t in ipairs(list(st)) do
+			local modes = {}
+			for m, on in pairs(type(t) == "table" and type(t.modes) == "table" and t.modes or {}) do
+				if on then modes[#modes + 1] = m end
+			end
+			table.sort(modes)
+			out[#out + 1] = { station = i - 1, terminal = j - 1, passengers = type(t) == "table" and t.passengers == true,
+				modes = modes }
+		end
+	end
+	return out
+end
+
+-- The industry's own stop: the first station group of the industry's
+-- construction that buses stop at and that has a terminal for passengers
+-- (spec 5.1). Returns { group, terminals } or nil and why ("nocon": the
+-- construction not read, "nobus": no such group).
+function pick.industryStop(industry, R)
+	local con = call(R, "constructionOf", industry)
+	if type(con) ~= "number" or con < 0 then return nil, "nocon" end
+	local seen = {}
+	for _, st in ipairs(list(call(R, "constructionStations", con))) do
+		local g = call(R, "stationGroup", st)
+		if type(g) == "number" and g >= 0 and not seen[g] then
+			seen[g] = true
+			if call(R, "takesBuses", g) == true then
+				local terms = call(R, "groupTerminals", g)
+				local flat = terminalList(terms)
+				for _, t in ipairs(flat) do
+					if t.passengers then return { group = g, terminals = flat } end
+				end
+			end
+		end
+	end
+	return nil, "nobus"
+end
+
+------------------------------------------------------------------------
+-- 3 the button
+------------------------------------------------------------------------
+
+-- Whether the industry window shows the section (spec 3 出る条件): not in
+-- the map editor, the industry has a stop buses can use, and it has
+-- workplaces (PERSON_CAPACITY). { shown, why = "editor" | "nobus" |
+-- "noworkplace" }, and the stop found (nil when none).
+function pick.button(industry, R, isEditor)
+	if isEditor then return { shown = false, why = "editor" }, nil end
+	local stop = pick.industryStop(industry, R)
+	if not stop then return { shown = false, why = "nobus" }, nil end
+	if type(call(R, "personCapacity", industry)) ~= "table" then return { shown = false, why = "noworkplace" }, stop end
+	return { shown = true }, stop
+end
+
+------------------------------------------------------------------------
+-- 5.3 the residents of a stop
+------------------------------------------------------------------------
+
+-- The people living in the homes a stop's group reaches: the game's
+-- getStationCatchables of each station, the ones whose PERSON_CAPACITY
+-- type is LandUseType.RESIDENTIAL (nothing else counts as a home: no
+-- number fallback, spec 5.3), each home once, with its people from the
+-- residents map res ({ [home] = n }). res nil (not read) or the enum not
+-- read: 0, and the reason in errors.
+function pick.residentsOf(group, R, res, errors)
+	local RES = call(R, "residentialType")
+	if RES == nil then
+		addError(errors, "LandUseType.RESIDENTIAL not read: no home counted")
+		return 0
+	end
+	if type(res) ~= "table" then return 0 end
+	local seen, n = {}, 0
+	for _, st in ipairs(list(call(R, "groupStations", group))) do
+		for _, e in ipairs(list(call(R, "catchables", st))) do
+			if not seen[e] then
+				seen[e] = true
+				local pc = call(R, "personCapacity", e)
+				if type(pc) == "table" and pc.type ~= nil and pc.type == RES then
+					local k = tonumber(res[e]) or 0
+					n = n + k
+				end
+			end
+		end
+	end
+	return n
+end
+
+------------------------------------------------------------------------
+-- 5.2-5.4 the candidates and the home stop
+------------------------------------------------------------------------
+
+local function dist(ax, ay, bx, by)
+	if not (ax and ay and bx and by) then return nil end
+	local dx, dy = bx - ax, by - ay
+	return math.sqrt(dx * dx + dy * dy)
+end
+
+-- The stops of every town that may be the home stop (spec 5.2): each
+-- group once, buses stop there, a street stop or a station that is no
+-- train station, not one only cargo uses; the industry's own group left
+-- out. { group, name, x, y, z, dist } nearest first (no distance: last, by
+-- group).
+function pick.candidates(industry, ownGroup, R, errors)
+	local ix, iy = call(R, "industryPos", industry)
+	if not (type(ix) == "number" and type(iy) == "number") then
+		ix, iy = nil, nil
+		addError(errors, "the industry's position not read: the stops are not sorted by distance")
+	end
+	local out, seen = {}, {}
+	local towns, why = call(R, "towns")
+	if type(towns) ~= "table" then
+		addError(errors, "towns not read: " .. tostring(why))
+		towns = {}
+	end
+	for _, town in ipairs(towns) do
+		for _, st in ipairs(list(call(R, "townStations", town))) do
+			local g = call(R, "stationGroup", st)
+			if type(g) == "number" and g >= 0 and not seen[g] and g ~= ownGroup then
+				seen[g] = true
+				if call(R, "takesBuses", g) == true then
+					local k = call(R, "stopKind", g, st)
+					if type(k) == "table" and (k.street or not k.rail) and not k.cargoOnly then
+						local x, y, z = call(R, "groupPos", g)
+						out[#out + 1] = { group = g, name = call(R, "name", g) or "?", x = x, y = y, z = z,
+							dist = dist(ix, iy, x, y) }
+					end
+				end
+			end
+		end
+	end
+	table.sort(out, function(a, b)
+		if a.dist ~= nil and b.dist ~= nil and a.dist ~= b.dist then return a.dist < b.dist end
+		if (a.dist == nil) ~= (b.dist == nil) then return a.dist ~= nil end
+		return a.group < b.group
+	end)
+	return out
+end
+
+-- Whether a stop and the industry's stop are linked by road (spec 5.4):
+-- the base game's path search both ways from the stop's vehicle nodes.
+-- "ok", "noroad", or "unknown" (no search, or an answer not read: counted
+-- as linked, as BHP does).
+function pick.pathBetween(group, ownGroup, R)
+	if call(R, "canFindPath") ~= true then return "unknown" end
+	local a, b = list(call(R, "stopNodes", group)), list(call(R, "stopNodes", ownGroup))
+	if #a == 0 or #b == 0 then return "unknown" end
+	local there = call(R, "findPath", a, b)
+	local back = call(R, "findPath", b, a)
+	if there == false or back == false then return "noroad" end
+	if there == nil or back == nil then return "unknown" end
+	return "ok"
+end
+
+-- The home stop (spec 5.4): nearest first, the first with 1 resident or
+-- more that is linked by road; road links looked at for MAX_PATH_CHECKS
+-- candidates at most. Returns home (or nil), the candidates with their
+-- residents and excluded ("noresidents", "noroad", "notchecked"; nil for
+-- the one taken and those past it), and how many were looked at by road.
+function pick.homeStop(industry, ownGroup, R, res, errors)
+	local cands = pick.candidates(industry, ownGroup, R, errors)
+	local checked, home = 0, nil
+	for _, c in ipairs(cands) do
+		if home then break end
+		if checked >= pick.MAX_PATH_CHECKS then
+			c.excluded = "notchecked"
+		else
+			c.residents = pick.residentsOf(c.group, R, res, errors)
+			if c.residents < 1 then
+				c.excluded = "noresidents"
+			else
+				checked = checked + 1
+				local p = pick.pathBetween(c.group, ownGroup, R)
+				if p == "noroad" then
+					c.excluded = "noroad"
+				else
+					c.path = p
+					home = c
+				end
+			end
+		end
+	end
+	return home, cands, checked
+end
+
+------------------------------------------------------------------------
+-- 4.4 the line already there
+------------------------------------------------------------------------
+
+local function set(xs)
+	local out = {}
+	for _, x in ipairs(list(xs)) do out[x] = true end
+	return out
+end
+
+-- A line's buses: its vehicles one of whose models is a bus model
+-- (transportModes has BUS; R.modelIsBus).
+local function busesOf(line, R)
+	local out = {}
+	for _, v in ipairs(list(call(R, "lineVehicles", line))) do
+		local isBus = false
+		for _, m in ipairs(list(v.models)) do
+			if call(R, "modelIsBus", m) == true then isBus = true end
+		end
+		if isBus then out[#out + 1] = v end
+	end
+	return out
+end
+pick.busesOf = busesOf
+
+-- The workers' bus line of an industry (spec 4.4, the user's "A"): of the
+-- player's lines that stop at the industry's stop, those (a) with one bus
+-- or more, or (b) the one kept in the save (saved: store.lineOf's, also
+-- with no bus). Trucks' lines and lines drawn by hand with no vehicles are
+-- left out. The saved one first, else the smallest id. Returns { line,
+-- name, all, saved, buses (the vehicle records), models, oldest, stop }
+-- or nil.
+function pick.existingLine(ownGroup, R, saved)
+	local mine = set(call(R, "playerLines"))
+	local all, buses = {}, {}
+	for _, l in ipairs(list(call(R, "linesAt", ownGroup))) do
+		if mine[l] and call(R, "isLine", l) == true then
+			local bs = busesOf(l, R)
+			if #bs > 0 or l == saved then
+				all[#all + 1] = l
+				buses[l] = bs
+			end
+		end
+	end
+	if #all == 0 then return nil end
+	table.sort(all)
+	local line = all[1]
+	if saved ~= nil and buses[saved] then line = saved end
+	local out = { line = line, all = all, saved = line == saved, buses = buses[line] }
+	out.name = call(R, "lineName", line)
+	-- one row per model: the count, then the name
+	local by, rows = {}, {}
+	for _, v in ipairs(out.buses) do
+		local m = list(v.models)[1]
+		if m ~= nil then
+			if not by[m] then
+				by[m] = { model = m, name = nil, n = 0 }
+				rows[#rows + 1] = by[m]
+			end
+			by[m].n = by[m].n + 1
+		end
+	end
+	for _, r in ipairs(rows) do r.name = call(R, "modelName", r.model) or tostring(r.model) end
+	table.sort(rows, function(a, b)
+		if a.n ~= b.n then return a.n > b.n end
+		if a.name ~= b.name then return tostring(a.name) < tostring(b.name) end
+		return a.model < b.model
+	end)
+	out.models = rows
+	-- the oldest bus: the least purchase time of its parts (first); its age
+	-- as base's line window shows it (vehicle_util.getAge(v).age). None
+	-- when no bus, or the age cannot be read
+	local oldest = nil
+	for _, v in ipairs(out.buses) do
+		local t = consist.num(v.first) and v.first or nil
+		if t and (oldest == nil or t < oldest.first or (t == oldest.first and v.entity < oldest.entity)) then
+			oldest = { first = t, entity = v.entity }
+		end
+	end
+	if oldest then
+		local a = call(R, "age", oldest.entity)
+		if type(a) == "table" and type(a.age) == "string" then
+			out.oldest = { age = a.age, purchaseTime = a.purchaseTime, vehicle = oldest.entity }
+		end
+	end
+	-- the town's stop: the line's first stop that is not the industry's
+	for _, g in ipairs(list(call(R, "lineStopGroups", line))) do
+		if g ~= ownGroup then
+			out.stopGroup = g
+			break
+		end
+	end
+	return out
+end
+
+------------------------------------------------------------------------
+-- 6 the bus chosen at open
+------------------------------------------------------------------------
+
+-- The newest bus (consist.newer) among vehicles of the lines whose one
+-- model is in the list onSale; also whether any bus was seen that is not
+-- on sale. Returns the vehicle record (with .model) or nil, and "none" or
+-- "notonsale" when nil.
+local function newestOnSale(lines, R, onSale)
+	local best, sawBus = nil, false
+	for _, l in ipairs(lines) do
+		for _, v in ipairs(busesOf(l, R)) do
+			sawBus = true
+			local m = consist.singleModel(v)
+			if m and onSale[m] and consist.newer(v, best) then
+				best = { entity = v.entity, purchase = v.purchase, model = m }
+			end
+		end
+	end
+	if best then return best end
+	return nil, sawBus and "notonsale" or "none"
+end
+
+-- The quietest bus on sale (spec 6.2 3): the least noise score; then the
+-- most seats, the newest yearFrom, the smallest id; a negative score
+-- (none set) after every other.
+function pick.quietest(buses)
+	local best = nil
+	local function better(a, b)
+		local an, bn = tonumber(a.noise), tonumber(b.noise)
+		local aNeg, bNeg = an == nil or an < 0, bn == nil or bn < 0
+		if aNeg ~= bNeg then return bNeg end
+		if not aNeg and an ~= bn then return an < bn end
+		if (a.capacity or 0) ~= (b.capacity or 0) then return (a.capacity or 0) > (b.capacity or 0) end
+		if (a.from or 0) ~= (b.from or 0) then return (a.from or 0) > (b.from or 0) end
+		return a.id < b.id
+	end
+	for _, b in ipairs(list(buses)) do
+		if best == nil or better(b, best) then best = b end
+	end
+	return best
+end
+
+-- The bus chosen when the dialog opens (spec 6.2): 1. the newest bus on
+-- sale running at the stop (lines of the player's that stop at stopGroup),
+-- 2. the newest bus on sale on any line of the player's, 3. the quietest on
+-- sale. { model, step (0 when nothing is on sale), from, skipped = {{step,
+-- why}}, list = {{model, name, capacity, noise, from}} } (list: the
+-- ComboBox's, most seats first, as R.buses gives them).
+function pick.busChoice(stopGroup, R)
+	local buses = list(call(R, "buses"))
+	local out = { skipped = {}, list = {} }
+	local onSale = {}
+	for _, b in ipairs(buses) do
+		onSale[b.id] = true
+		out.list[#out.list + 1] = { model = b.id, name = b.name, capacity = b.capacity, noise = b.noise, from = b.from }
+	end
+	if #buses == 0 then
+		out.step = 0
+		return out
+	end
+	local mine = set(call(R, "playerLines"))
+	-- 1
+	local at = {}
+	if stopGroup ~= nil then
+		for _, l in ipairs(list(call(R, "linesAt", stopGroup))) do
+			if mine[l] then at[#at + 1] = l end
+		end
+	end
+	local v, why = newestOnSale(at, R, onSale)
+	if v then
+		out.model, out.step, out.from = v.model, 1, v.entity
+		return out
+	end
+	out.skipped[#out.skipped + 1] = { step = 1, why = why }
+	-- 2
+	v, why = newestOnSale(list(call(R, "playerLines")), R, onSale)
+	if v then
+		out.model, out.step, out.from = v.model, 2, v.entity
+		return out
+	end
+	out.skipped[#out.skipped + 1] = { step = 2, why = why }
+	-- 3
+	local q = pick.quietest(buses)
+	out.model, out.step, out.from = q.id, 3, q.noise
+	return out
+end
+
+------------------------------------------------------------------------
+-- everything at open
+------------------------------------------------------------------------
+
+-- Everything the dialog decides when it opens, and the state command
+-- reads (spec 11): opts = { saved = the line kept for the industry (or
+-- nil), isEditor }. Returns ev = { industry, button, industryStop, mode
+-- ("new" | "existing" | "nostop"; nil when the button is not shown),
+-- homeStop, candidates, checked, existingLine, busChoice, errors, ms }.
+function pick.evaluate(industry, R, opts)
+	opts = opts or {}
+	local t0 = call(R, "clockMs")
+	local ev = { industry = industry, errors = {} }
+	local button, stop = pick.button(industry, R, opts.isEditor)
+	ev.button = button
+	ev.industryStop = stop
+	if stop then
+		local own = stop.group
+		local res, why = nil, nil
+		local resRead = false
+		local function residents()
+			if not resRead then
+				resRead = true
+				res, why = call(R, "residents")
+				if type(res) ~= "table" then
+					res = nil
+					addError(ev.errors, "residents not read: " .. tostring(why))
+				end
+			end
+			return res
+		end
+		local ex = pick.existingLine(own, R, opts.saved)
+		local stopGroup = nil
+		if ex then
+			ev.mode = "existing"
+			ev.existingLine = ex
+			local home = nil
+			if ex.stopGroup then
+				local x, y, z = call(R, "groupPos", ex.stopGroup)
+				local ix, iy = call(R, "industryPos", industry)
+				home = { group = ex.stopGroup, name = call(R, "name", ex.stopGroup) or "?", x = x, y = y, z = z,
+					dist = dist(ix, iy, x, y), residents = pick.residentsOf(ex.stopGroup, R, residents(), ev.errors),
+					fromLine = true }
+			end
+			ev.homeStop = home
+			stopGroup = ex.stopGroup
+			ex.depot = call(R, "depotFor", ex.line, home and home.x or nil, home and home.y or nil)
+		else
+			local home, cands, checked = pick.homeStop(industry, own, R, residents(), ev.errors)
+			ev.homeStop, ev.candidates, ev.checked = home, cands, checked
+			ev.mode = home and "new" or "nostop"
+			stopGroup = home and home.group or nil
+		end
+		ev.busChoice = pick.busChoice(stopGroup, R)
+	end
+	local t1 = call(R, "clockMs")
+	if type(t0) == "number" and type(t1) == "number" then ev.ms = t1 - t0 end
+	return ev
+end
+
+-- The notes under the dialog's rows (spec 10.1): { {key, color, values} }.
+function pick.notes(ev)
+	local out = {}
+	if type(ev) ~= "table" or not ev.mode then return out end
+	if ev.mode == "nostop" then
+		local noroad, residents = 0, false
+		for _, c in ipairs(list(ev.candidates)) do
+			if c.excluded == "noroad" then noroad = noroad + 1 end
+			if (c.residents or 0) >= 1 then residents = true end
+		end
+		if residents and noroad > 0 then
+			out[#out + 1] = { key = "IWB_NO_ROAD", color = "yellow", values = { n = noroad } }
+		else
+			out[#out + 1] = { key = "IWB_NO_HOMESTOP", color = "yellow" }
+		end
+		return out
+	end
+	if ev.mode == "existing" and ev.existingLine and ev.existingLine.depot == nil then
+		out[#out + 1] = { key = "IWB_NODEPOT", color = "yellow" }
+	end
+	if ev.busChoice and #list(ev.busChoice.list) == 0 then
+		out[#out + 1] = { key = "IWB_NO_BUS_MODEL", color = "grey" }
+	end
+	return out
+end
+
+-- The three buttons (spec 10.3): { create, add, replace } each { shown,
+-- enabled, why ("busy", "nobus" = no bus on sale, "nothing" = no bus to
+-- replace, "nostop") }. busy: a command was sent and its answer is not
+-- back.
+function pick.buttons(ev, busy)
+	local mode = type(ev) == "table" and ev.mode or nil
+	local noModel = not (ev and ev.busChoice and #list(ev.busChoice.list) > 0)
+	local function b(shown, extra)
+		if not shown then return { shown = false, enabled = false, why = mode == "nostop" and "nostop" or "hidden" } end
+		if busy then return { shown = true, enabled = false, why = "busy" } end
+		if noModel then return { shown = true, enabled = false, why = "nobus" } end
+		if extra then return { shown = true, enabled = false, why = extra } end
+		return { shown = true, enabled = true }
+	end
+	local ex = mode == "existing"
+	local nBuses = ex and #list(ev.existingLine and ev.existingLine.buses) or 0
+	return {
+		create = b(mode == "new"),
+		add = b(ex),
+		replace = b(ex, nBuses == 0 and "nothing" or nil),
+	}
+end
+
+return pick
