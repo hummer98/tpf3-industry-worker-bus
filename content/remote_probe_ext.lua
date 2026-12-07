@@ -162,7 +162,12 @@ local function runState(args, ctx)
 			.. "(tf3ctl entities --kind industry)"
 	end
 	local saved = M.store.lineOf(a.industry, R.isLine)
-	local ev = M.pick.evaluate(a.industry, R, { saved = saved })
+	local isEditor = nil
+	if type(R.isMapEditor) == "function" then
+		local okE, e = pcall(R.isMapEditor)
+		isEditor = okE and e == true
+	end
+	local ev = M.pick.evaluate(a.industry, R, { saved = saved, isEditor = isEditor })
 	if type(ev.ms) == "number" and ev.ms > M.pick.SLOW_MS and R.log then
 		pcall(R.log, "slow" .. tostring(a.industry), string.format("deciding for industry %d took %d ms", a.industry,
 			math.floor(ev.ms + 0.5)))

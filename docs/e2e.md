@@ -36,7 +36,7 @@ python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus press '{"button": "
 
 ## state の欄
 
-- `button`: `shown`、`why`（`nobus`・`noworkplace`）。`noworkplace` は PERSON_CAPACITY が無いか capacity 0（バニラの `addWorkplaces` と同じ）。ウィンドウのセクションは、ほかに他社の産業（`ownershipState` が `Foreign`）でも出さない。地図エディタを見分ける値は産業ウィンドウの params に無く（町ウィンドウにはある）、`state` もセクションも、いまは見分けていない（`editor` は出ない）。
+- `button`: `shown`、`why`（`editor`・`nobus`・`noworkplace`）。`noworkplace` は PERSON_CAPACITY が無いか capacity 0（バニラの `addWorkplaces` と同じ）。ウィンドウのセクションは、ほかに他社の産業（`ownershipState` が `Foreign`）でも出さない。地図エディタは `api.gui.game.isMapEditor()` で見分ける（`state` もセクションの join も。`why` は `editor`）。
 - `industryStop`: `group`（駅グループ）、`terminals[]`（`station`・`terminal` は 0 起点、`passengers`、`modes` = TransportMode の値）。
 - `mode`: `new`（路線が無い）・`existing`（4.4 の路線がある）・`nostop`（住人のいるバス停が無い）。`button.shown` が false なら無い。
 - `homeStop`: `group`・`name`・`residents`・`dist`（産業からの直線、m）・`path`（`ok`・`unknown`。路線があるときは `line`）・`pos`（`x`・`y`・`z`）・`fromLine`（路線の停留所を出したとき true）。
@@ -45,7 +45,7 @@ python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus press '{"button": "
 - `existingLine`: `line`・`name`・`all[]`・`models[]`（`model`・`name`・`n`）・`oldest`（`age`・`purchaseTime`・`vehicle`。読めないとき・バス 0 台は無し）・`saved`・`depot`（`depotFor` の答え、無ければ無し）・`buses`（バスの台数）。
 - `buttons`: `create`・`add`・`replace` ごとに `shown`・`enabled`・`why`（`busy`・`nobus`・`nothing`・`nostop`・`hidden`）。ダイアログがその産業で開いていて答えを待っているときは `busy`。
 - `notes[]`: 出る注意の行のキー（`IWB_NO_HOMESTOP`・`IWB_NO_ROAD`・`IWB_NODEPOT`・`IWB_NO_BUS_MODEL`）。
-- `errors[]`: 読めなかったもの（`LandUseType.RESIDENTIAL not read`・`residents not read`・`the industry's position not read` など）。
+- `errors[]`: 読めなかったもの（`LandUseType.RESIDENTIAL not read`・`residents not read`・`the industry's position not read`・`age of vehicle … not read` など）。
 - `ms`: 判定にかかった時間（`api.type.Clock` を 1 つ作り、その読みの差）。100 ms を超えたら `[IWB]` の行を 1 回ログに出す。
 - `saved`: その産業の記録の路線（いまも路線のときだけ）。
 - ダイアログの側から: `dialog`（`open`・`industry`・`mode`・`model`・`count`・`busy`・`confirm`（`text`・`n`・`model`）・`stopGroup`・`stopName`・`residents`・`dist`・`busStep`・`line`・`notes[]`・`result`（結果の行のキー））、`dialogs`（開いている数、0 か 1）、`view`（`camera`: `sent`・`read`・`error`、`mark`: `drawn`・`pos`・`layer`・`why`、`cameraNow`: いま読んだカメラの x・y）、`lastResult`（`action`・`line`・`bought`・`wanted`・`replaced`・`refused`・`why`・`error`・`vehicles[]`・`model`）。
@@ -55,5 +55,8 @@ python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus press '{"button": "
 `bhp-indstop-0`（粘土採掘場 15769 → station 15770 → 駅グループ 15782）で、eval（読むだけ）か `state` で:
 
 1. `state '{"industry":15769}'` の `industryStop.group` が 15782 か（construction の `stations` からたどれたか）。`button.why` が `nobus` なら、たどれていない。
-2. `homeStop.path` が `ok` か（`findPathNodeToNode` が産業の乗り場の node で答えたか）。`unknown` なら答えが読めていない。
+2. `homeStop.path` が `ok` か（`findPathNodeToNode` が産業の乗り場の node で答えたか）。`unknown` なら答えが読めていない（経路の最後の edge の端が産業の乗り場の node でないときは `noroad` で飛ばされる）。
 3. `errors[]` に `the industry's position not read` が無いか（産業の BOUNDING_VOLUME か construction の transf が読めたか）。
+4. S1（印）: `open` のあと `state` の `view.mark`（`drawn`・`layer`・`why`）を読み、4 秒待って frame を 2 回撮り、2 枚目に印が見えるか。層の値（`dialog.lua` の `MARK_LAYER`、いまは 1）は、1・2・4 で見え方を比べて決める。`close` のあとの frame で印が消えるか。保存して読み直したあと、印が残らないか。
+5. 作成のあと、バスを買えなかったとき（車庫の無い地図で `press create`）: `state` の `mode` が `existing`、`existingLine.saved` が true、`buttons.create.shown` が false（同じ産業で 2 本目を作れない）。作った直後の路線が `getLinesForStationGroup` にまだ出ていなくても、記録の路線の停車に産業の乗り場があれば `existing` になる作り。
+6. 重さ: 町と停留所の多い大きな地図で `state` の `ms` を読む（候補の住人の数え方と経路探索 最大 10 × 2 回の分）。10 個の上限（`pick.MAX_PATH_CHECKS`）は、この値を見て決める。

@@ -75,6 +75,14 @@ local function enum(path)
 end
 read.enum = enum
 
+-- Whether the game is the map editor: api.gui.game.isMapEditor() (gui.d.tl
+-- 805-807; base's pause menu asks it, main/pause.tl 101) [ソース]. false
+-- when it cannot be asked.
+function read.isMapEditor()
+	local ok, r = pcall(function() return api.gui.game.isMapEditor() end)
+	return ok and r == true
+end
+
 function read.player()
 	local ok, p = pcall(api.engine.util.getPlayer)
 	return ok and p or -1
@@ -438,7 +446,46 @@ function read.findPath(from, to)
 	local n = nil
 	pcall(function() n = #path end)
 	if n == nil then return nil end
-	return n > 0
+	if n == 0 then return false end
+	return read.pathArrives(path[n], to)
+end
+
+-- A NodeId as text ("entity.index"), to compare two of them (BHP's
+-- read.nodeKey: the engine hands them as userdata, which compare by
+-- identity [推測]). nil when it has no entity and index to read.
+function read.nodeKey(n)
+	if n == nil then return nil end
+	local ok, k = pcall(function() return tostring(n.entity) .. "." .. tostring(n.index) end)
+	if ok then return k end
+	return nil
+end
+
+-- Whether a path's last step ends at one of the nodes to, as BHP's
+-- findPath reads its arrive: the step's edge (edgeId, or [1]) in its
+-- entity's TRANSPORT_NETWORK (index + 1), one of whose conns is one of
+-- to. true, false (the path ends elsewhere), nil (not read: counted as
+-- linked, as an answer not read).
+function read.pathArrives(last, to)
+	local want = {}
+	for _, node in ipairs(to) do
+		local k = read.nodeKey(node)
+		if k then want[k] = true end
+	end
+	local found, read2 = false, false
+	pcall(function()
+		local edge = last.edgeId
+		if edge == nil then edge = last[1] end
+		local tn = read.comp(tonumber(edge.entity), "TRANSPORT_NETWORK")
+		local e = tn.edges[tonumber(edge.index) + 1]
+		local conns = { e.conns[1], e.conns[2] }
+		read2 = true
+		for _, c in ipairs(conns) do
+			local k = read.nodeKey(c)
+			if k and want[k] then found = true end
+		end
+	end)
+	if not read2 then return nil end
+	return found
 end
 
 ------------------------------------------------------------------------
@@ -617,10 +664,11 @@ function read.age(vehicle)
 	local okM, vu = pcall(ug_require, "::/gui/line_vehicle_mgmt/vehicle_util.tl")
 	if not okM or type(vu) ~= "table" or type(vu.getAge) ~= "function" then
 		read.log("ageutil", "vehicle_util not loaded: " .. tostring(vu))
-		return nil
+		return nil, "vehicle_util not loaded: " .. tostring(vu)
 	end
 	local ok, a = pcall(vu.getAge, vehicle)
-	if not ok or type(a) ~= "table" or type(a.age) ~= "string" then return nil end
+	if not ok then return nil, "getAge failed: " .. tostring(a) end
+	if type(a) ~= "table" or type(a.age) ~= "string" then return nil, "getAge gave no age" end
 	return { age = a.age, purchaseTime = a.purchaseTime }
 end
 

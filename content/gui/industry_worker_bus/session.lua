@@ -247,11 +247,14 @@ end
 -- model, one after the other, also those of the same model; a refusal
 -- does not stop the rest (spec 7.3, 15.1 the filled points 16, 32). The
 -- count is not used.
-function M.confirmReplace(s, deps, onDone)
-	if not s or s.closed or not s.confirm then return { sent = false, why = "noconfirm" } end
+-- confirm: the question as it was asked (base's dialog closes it, and
+-- cancelReplace clears s.confirm, before "入れ替える" runs); s.confirm when
+-- not given.
+function M.confirmReplace(s, deps, onDone, confirm)
+	confirm = confirm or (s and s.confirm)
+	if not s or s.closed or not confirm then return { sent = false, why = "noconfirm" } end
 	if s.busy then return { sent = false, why = "busy" } end
 	local ex = s.ev.existingLine
-	local confirm = s.confirm
 	s.confirm = nil
 	s.busy = true
 	inflight[s.industry] = s

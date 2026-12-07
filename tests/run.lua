@@ -1215,9 +1215,11 @@ test("replace dialog: a click runs onClose first, and 入れ替える still repl
 	local d = deps(W, B)
 	local s = session.open(100, d)
 	session.press(s, "replace", d)
+	-- as dialog.lua: the question kept when asked, handed to confirmReplace
 	local function openIt()
+		local asked = s.confirm
 		return rd.open(windows, { title = "t", text = s.confirm.text, ok = "ok", cancel = "cancel" },
-			function() session.confirmReplace(s, d) end, function() session.cancelReplace(s) end)
+			function() session.confirmReplace(s, d, nil, asked) end, function() session.cancelReplace(s) end)
 	end
 	truthy(openIt())
 	click(1)
@@ -1233,6 +1235,8 @@ test("replace dialog: a click runs onClose first, and 入れ替える still repl
 	truthy(openIt())
 	shown.onClose()
 	eq(B.count("replace"), 2)
+	eq(s.confirm, nil, "the question does not stay after a click outside")
+	eq(session.report(s).confirm, nil)
 	-- the probe's confirm takes the window down, then replaces
 	session.press(s, "replace", d)
 	truthy(openIt())
@@ -1299,6 +1303,216 @@ test("game_read.clockMs times on one clock (review M2)", function()
 	local t1 = read.clockMs()
 	eq(t1 - t0, 120, "120 ms between the readings (µs / 1000)")
 	_G.api = nil
+	package.loaded[P .. "game_read.lua"] = nil
+end)
+
+------------------------------------------------------------------------
+-- the second review
+------------------------------------------------------------------------
+
+test("the map editor is asked of the game (R.isMapEditor), also by the state command", function()
+	local W = basic()
+	local R = fakeReader(W)
+	R.isMapEditor = function() return true end
+	eq(pick.button(100, R).why, "editor")
+	eq(pick.evaluate(100, R, {}).button.why, "editor")
+	eq(pick.button(100, R, false).shown, true, "a value given is taken")
+	R.isMapEditor = function() error("no api") end
+	eq(pick.button(100, R).shown, true, "not read: not the editor")
+	-- the state command passes it
+	local ext = loadExt(W)
+	ext._test.env.reader = function()
+		local r = fakeReader(W)
+		r.isMapEditor = function() return true end
+		return r
+	end
+	local res = ext.commands.state.run({ industry = 100 }, probeCtx())
+	eq(res.button.why, "editor")
+	eq(res.mode, nil)
+end)
+
+test("a line just made but not yet listed at the industry's group is the existing line", function()
+	local W, g = basic()
+	-- the line is a line with the industry's stop, but linesAt does not list it
+	line(W, 700, { g, 120 }, {})
+	local R = fakeReader(W)
+	R.linesAt = function() return {} end
+	R.playerLines = function() return {} end
+	local ex = pick.existingLine(120, R, 700)
+	truthy(ex, "found by its own stops")
+	eq(ex.line, 700)
+	eq(ex.saved, true)
+	eq(ex.stopGroup, g)
+	-- without the record it is not found
+	eq(pick.existingLine(120, R, nil), nil)
+	-- a saved line that no longer stops at the industry is not taken
+	W.lines[700].groups = { g }
+	eq(pick.existingLine(120, R, 700), nil)
+	-- through the session: after "路線を作る" (the depot missing) the dialog
+	-- is the line's even when the group's list lags, and create is not offered
+	W = basic()
+	W.depot = nil
+	local B = fakeBuilder(W, { create = 701 })
+	local d = deps(W, B)
+	d.R.linesAt = function() return {} end
+	local s = session.open(100, d)
+	session.press(s, "create", d)
+	eq(s.ev.mode, "existing")
+	eq(session.buttons(s).create.shown, false)
+	eq(session.press(s, "create", d).sent, false)
+	eq(B.count("create"), 1)
+end)
+
+test("the age not read leaves one line in errors", function()
+	local W, g = basic()
+	local vs = line(W, 50, { g, 120 }, { { models = { 11 }, purchase = 5 } })
+	W.ages[vs[1].entity] = "error"
+	local ev = pick.evaluate(100, fakeReader(W), {})
+	eq(ev.existingLine.oldest, nil)
+	local found = false
+	for _, e in ipairs(ev.errors) do
+		if e:match("^age of vehicle") then found = true end
+	end
+	truthy(found)
+end)
+
+test("the section's condition: another company's industry, no workplaces", function()
+	eq(pick.sectionCondition({ ownershipState = "Foreign", state = { addWorkplaces = true } }), false)
+	eq(pick.sectionCondition({ ownershipState = "Own", state = { addWorkplaces = true } }), true)
+	eq(pick.sectionCondition({ state = { addWorkplaces = false } }), false)
+	eq(pick.sectionCondition({ state = {} }), true, "not given: decided in the join")
+	eq(pick.sectionCondition(nil), true)
+	-- the card's condition is this one
+	local f = assert(io.open(root .. "/content/gui/iwb_industry_card.script.lua"))
+	local src = f:read("*a")
+	f:close()
+	truthy(src:find("return pick.sectionCondition(params)", 1, true), "the card calls it")
+end)
+
+-- a stub api for game_read.findPath: nodes {entity, index}; edges by entity
+local function stubPathApi(path, conns)
+	_G.api = {
+		type = { enum = { TransportMode = { BUS = 3 } }, ComponentType = { TRANSPORT_NETWORK = 9 },
+			Clock = { new = function() return { getTime = function() return 0 end } end } },
+		engine = {
+			getComponent = function(e, t)
+				if t == 9 and conns[e] then return { edges = { { conns = conns[e] } } } end
+				return nil
+			end,
+			util = { pathfinding = { findPathNodeToNode = function() return path end } },
+		},
+	}
+	package.loaded[P .. "game_read.lua"] = nil
+	return require(P .. "game_read.lua")
+end
+
+test("findPath: an empty path is no way; the last edge must end at one of to", function()
+	local from, to = { { entity = 1, index = 0 } }, { { entity = 9, index = 1 } }
+	local read = stubPathApi({}, {})
+	eq(read.findPath(from, to), false, "an empty path is not true")
+	read = stubPathApi(nil, {})
+	eq(read.findPath(from, to), false)
+	-- the last edge (entity 50, index 0) ends at node 9.1: true
+	read = stubPathApi({ { edgeId = { entity = 40, index = 0 } }, { edgeId = { entity = 50, index = 0 } } },
+		{ [50] = { { entity = 8, index = 0 }, { entity = 9, index = 1 } } })
+	eq(read.findPath(from, to), true)
+	-- it ends elsewhere: false
+	read = stubPathApi({ { edgeId = { entity = 50, index = 0 } } }, { [50] = { { entity = 8, index = 0 }, { entity = 7, index = 2 } } })
+	eq(read.findPath(from, to), false)
+	-- the edge not read: nil (counted as linked by pick)
+	read = stubPathApi({ { edgeId = { entity = 51, index = 0 } } }, {})
+	eq(read.findPath(from, to), nil)
+	-- the [1] form of a step
+	read = stubPathApi({ { { entity = 50, index = 0 }, true } }, { [50] = { { entity = 9, index = 1 }, { entity = 8, index = 0 } } })
+	eq(read.findPath(from, to), true)
+	_G.api = nil
+	package.loaded[P .. "game_read.lua"] = nil
+end)
+
+-- a stub api for game_build's commands: what is sent, and the answers
+local function stubBuildApi(answers)
+	local sent = {}
+	local function cmd(name) return function(...) local c = { name = name, args = { ... } } sent[#sent + 1] = c return c end end
+	_G.api = {
+		type = {
+			enum = { TransportMode = { BUS = 3 }, Carrier = { ROAD = 1 } },
+			ComponentType = { GAME_TIME = 7 },
+			Vec3f = { new = function(x, y, z) return { x = x, y = y, z = z } end },
+			LoadConfig = { new = function() return {} end },
+			TransportVehiclePart = { new = function() return { part = {} } end },
+			TransportVehicleConfig = { new = function() return {} end },
+			Clock = { new = function() return { getTime = function() return 0 end } end },
+		},
+		res = { modelRep = { get = function() return { metadata = { transportVehicle = { compartments = { {} } } } } end } },
+		engine = {
+			getComponent = function(e, t) if t == 7 then return { gameTime = 123456 } end end,
+			util = { getWorld = function() return 1 end, getPlayer = function() return 42 end,
+				vehicle = { findBestDepotForLine = function() return answers.depot end } },
+		},
+		cmd = {
+			makeLineCreateCmd = cmd("create"), makeVehicleBuyCmd = cmd("buy"),
+			makeVehicleSetLineCmd = cmd("setline"), makeVehicleReplaceCmd = cmd("replace"),
+			sendCommand = function(c, cb)
+				local a = answers[c.name]
+				cb(a and a.res, a and a.ok, a and a.entities)
+			end,
+		},
+	}
+	package.loaded[P .. "game_build.lua"] = nil
+	package.loaded[P .. "game_read.lua"] = nil
+	return require(P .. "game_build.lua"), sent
+end
+
+test("game_build: the answers are read as BHP reads them (entities[1][1], resultVehicleEntity, setline sent)", function()
+	-- createLine: entities[1][1], else res.resultEntity
+	local build = stubBuildApi({ create = { ok = true, entities = { { 555 } } } })
+	local got
+	build.createLine("n", {}, function(l) got = l end, 100)
+	eq(got, 555)
+	build = stubBuildApi({ create = { ok = true, res = { resultEntity = 556 } } })
+	build.createLine("n", {}, function(l) got = l end, 100)
+	eq(got, 556)
+	build = stubBuildApi({ create = { ok = false, entities = { { 557 } } } })
+	build.createLine("n", {}, function(l, err) got = { l, err } end, 100)
+	eq(got[1], nil, "not ok: no line")
+	-- buyBus: the vehicle from resultVehicleEntity, then setline to it on the line
+	local sent
+	build, sent = stubBuildApi({ depot = 900, buy = { ok = true, res = { resultVehicleEntity = 77 } }, setline = { ok = true } })
+	local r
+	build.buyBus(700, 11, 1, 2, function(ok, why, info) r = { ok, why, info } end)
+	eq(r[1], true)
+	eq(r[3].vehicle, 77)
+	eq(sent[1].name, "buy")
+	eq(sent[1].args[1], 42, "the player")
+	eq(sent[1].args[2], 900, "the depot")
+	eq(sent[1].args[3].vehicles[1].purchaseTime, 123456, "bought at the game time")
+	eq(sent[1].args[3].vehicles[1].part.modelId, 11)
+	eq(sent[2].name, "setline")
+	eq(sent[2].args[1], 77)
+	eq(sent[2].args[2], 700)
+	eq(sent[2].args[3], 0)
+	-- setline refused: "setline"
+	build = stubBuildApi({ depot = 900, buy = { ok = true, res = { resultVehicleEntity = 77 } }, setline = { ok = false } })
+	build.buyBus(700, 11, 1, 2, function(ok, why) r = { ok, why } end)
+	eq(r[2], "setline")
+	-- no vehicle in the answer: "refused", no setline sent
+	build, sent = stubBuildApi({ depot = 900, buy = { ok = true, res = {} } })
+	build.buyBus(700, 11, 1, 2, function(ok, why) r = { ok, why } end)
+	eq(r[2], "refused")
+	eq(#sent, 1)
+	-- no depot: nothing sent
+	build, sent = stubBuildApi({})
+	build.buyBus(700, 11, 1, 2, function(ok, why) r = { ok, why } end)
+	eq(r[2], "nodepot")
+	eq(#sent, 0)
+	-- replaceBus: makeVehicleReplaceCmd on the vehicle
+	build, sent = stubBuildApi({ replace = { ok = true } })
+	build.replaceBus(77, 12, function(ok) r = ok end)
+	eq(r, true)
+	eq(sent[1].name, "replace")
+	eq(sent[1].args[1], 77)
+	_G.api = nil
+	package.loaded[P .. "game_build.lua"] = nil
 	package.loaded[P .. "game_read.lua"] = nil
 end)
 

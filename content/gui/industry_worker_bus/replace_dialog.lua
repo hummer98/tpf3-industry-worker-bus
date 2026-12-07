@@ -43,10 +43,11 @@ end
 
 -- Opens the dialog d (title, text, ok, cancel) on
 -- the window api windows; onOk() runs once when "入れ替える" is pressed,
--- onCancel() when "やめる" is pressed (or Esc, which presses it). Base's
--- DialogWindow calls onClose before a choice's onClick, and onClose
--- alone for a click outside (dialog_react_util.tl 40-46, 89-94) [ソース],
--- so onClose must not cancel: it would run before "入れ替える".
+-- onCancel() whenever the dialog closes without it having run first (a
+-- click outside, "やめる", Esc). Base's DialogWindow calls onClose before
+-- a choice's onClick (dialog_react_util.tl 40-46, 89-94) [ソース], so
+-- onCancel also runs just before "入れ替える"'s onOk: the caller keeps
+-- the question it asked and onOk must not need what onCancel clears.
 -- true when the window went up; false and why when not (no window api,
 -- base's dialog not found, the call failed): the caller says so and
 -- replaces nothing (the spec: no other form is made).
@@ -72,12 +73,16 @@ function M.open(windows, d, onOk, onCancel)
 			onClose = function()
 				if current == me then current = nil end
 				pcall(windows.removeWindow, r, M.KEY)
+				if not me.done and not me.cancelled and type(onCancel) == "function" then
+					me.cancelled = true
+					pcall(onCancel)
+				end
 			end,
 			choices = {
 				{ text = d.ok, isSecondary = true, onClick = function() me.confirm() end },
 				{ text = d.cancel, onClick = function()
-					if me.done then return end
-					me.done = true
+					if me.done or me.cancelled then return end
+					me.cancelled = true
 					if type(onCancel) == "function" then pcall(onCancel) end
 				end },
 			},

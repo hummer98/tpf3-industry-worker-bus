@@ -63,6 +63,8 @@ local function build()
 
 	-- the builder as session.lua calls it
 	local deps = { R = read, B = buildMod, store = store, T = T, view = view, log = read.log }
+	-- the map editor, asked on the main thread (open runs in a click or a join)
+	local function editor() return read.isMapEditor() end
 
 	-- the open dialog's game context and the window api it is on
 	local opened = nil
@@ -100,8 +102,9 @@ local function build()
 		local windows = opened and windowsOf(opened.gameCtx)
 		local d = { title = T("IWB_TITLE", { industry = s.industryName or "" }), text = s.confirm.text,
 			ok = T("IWB_REPLACE_OK"), cancel = T("IWB_REPLACE_CANCEL") }
+		local asked = s.confirm
 		local shown = replaceDialog.open(windows, d, function()
-			session.confirmReplace(s, deps, changed)
+			session.confirmReplace(s, deps, changed, asked)
 			changed()
 		end, function()
 			session.cancelReplace(s)
@@ -164,7 +167,7 @@ local function build()
 								if b and session.choose(s, b.model, nil) then changed() end
 							end) } }))
 				else
-					add(row({ txt(T("IWB_BUS"), "iwb-label, font-scale-body"), txt(T("IWB_NO_BUS_MODEL"), text.classOf("IWB_NO_BUS_MODEL")) }))
+					add(row({ txt(T("IWB_BUS"), "iwb-label, font-scale-body"), txt(T("IWB_NO_BUS_MODEL"), text.classOf("IWB_NO_BUS_MODEL") .. ", font-scale-body") }))
 				end
 				-- 3. the count (1-4, 1 at each open)
 				local buttons = {}
@@ -185,7 +188,7 @@ local function build()
 			-- 5. the notes (the grey "no bus on sale" stands on the bus row)
 			for _, n in ipairs(notes) do
 				if n.key ~= "IWB_NO_BUS_MODEL" or not (ev.mode == "new" or ev.mode == "existing") then
-					add(row({ txt(T(n.key, n.values), text.classOf(n.key)) }))
+					add(row({ txt(T(n.key, n.values), text.classOf(n.key) .. ", font-scale-body") }))
 				end
 			end
 			-- 6. the buttons
@@ -206,7 +209,7 @@ local function build()
 				add(row(bs))
 			end
 			-- 7. the result
-			if s.result then add(row({ txt(T(s.result.key, s.result.values), text.classOf(s.result.key)) })) end
+			if s.result then add(row({ txt(T(s.result.key, s.result.values), text.classOf(s.result.key) .. ", font-scale-body") })) end
 			return builtin.BoxLayout{ orientation = V, children = children }
 		end)
 		if not ok then
@@ -247,6 +250,7 @@ local function build()
 		if not windows then error("no window container") end
 		windows.removeAllWindows(Window)
 		replaceDialog.close(windows)
+		deps.isEditor = editor()
 		local s = session.open(industry, deps)
 		s.industryName = read.name(industry)
 		opened = { gameCtx = gameCtx, serial = s.serial }

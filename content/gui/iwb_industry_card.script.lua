@@ -58,20 +58,9 @@ local function build()
 	end)
 
 	local m = {}
-	-- without game calls (see the header): not another company's industry
-	-- (base shows its boosters only then, industry_eow.script.tl 767), and
-	-- workplaces as base's window counts them (state.addWorkplaces:
-	-- PERSON_CAPACITY capacity above 0, industry.tl 177-180) [ソース]. The
-	-- industry window's state has no isMapEditor (industry_eow.d.tl 4-22;
-	-- the town window's has, BHP's condition reads it there) [ソース]: it
-	-- is read here for when it is there; how the map editor is told apart
-	-- in the industry window is not on record.
+	-- without game calls (see the header): pick.sectionCondition
 	m.condition = function(params)
-		if params.ownershipState == "Foreign" then return false end
-		local st = params.state
-		if st and st.isMapEditor then return false end
-		if st and st.addWorkplaces == false then return false end
-		return true
+		return pick.sectionCondition(params)
 	end
 	m.Plugin = react.RegisterPluginRecipe(industry_eow.IndustryEowExtensionPoint, "IwbIndustryCard", function(params)
 		-- { entity, shown }: decided on the main thread for this industry
@@ -82,7 +71,8 @@ local function build()
 		if not (d and d.entity == entity) and asked:get() ~= entity then
 			asked:set(entity)
 			pcall(react.enqueueJoin, guard.wrap("decide IwbIndustryCard", function()
-				local b = pick.button(entity, read, params.state and params.state.isMapEditor)
+				-- the map editor asked here, on the main thread (read.isMapEditor)
+				local b = pick.button(entity, read, read.isMapEditor())
 				decided:set({ entity = entity, shown = b.shown == true, why = b.why })
 			end), "IwbCard:decide")
 		end

@@ -115,6 +115,8 @@ end
 -- workplaces (PERSON_CAPACITY). { shown, why = "editor" | "nobus" |
 -- "noworkplace" }, and the stop found (nil when none).
 function pick.button(industry, R, isEditor)
+	-- not given: asked of the game (R.isMapEditor)
+	if isEditor == nil then isEditor = call(R, "isMapEditor") == true end
 	if isEditor then return { shown = false, why = "editor" }, nil end
 	local stop = pick.industryStop(industry, R)
 	if not stop then return { shown = false, why = "nobus" }, nil end
@@ -125,6 +127,21 @@ function pick.button(industry, R, isEditor)
 		return { shown = false, why = "noworkplace" }, stop
 	end
 	return { shown = true }, stop
+end
+
+-- The industry window section's condition (iwb_industry_card.res.lua):
+-- what the window's params tell without a game call (the condition runs
+-- in a recipe body, maybe a worker thread). Not another company's industry
+-- (base shows its boosters only then, industry_eow.script.tl 767), and
+-- workplaces as base's window counts them (state.addWorkplaces:
+-- PERSON_CAPACITY capacity above 0, industry.tl 177-180) [ソース]. The map
+-- editor is told in the join (pick.button, R.isMapEditor).
+function pick.sectionCondition(params)
+	if type(params) ~= "table" then return true end
+	if params.ownershipState == "Foreign" then return false end
+	local st = params.state
+	if type(st) == "table" and st.addWorkplaces == false then return false end
+	return true
 end
 
 ------------------------------------------------------------------------
@@ -289,7 +306,7 @@ pick.busesOf = busesOf
 -- left out. The saved one first, else the smallest id. Returns { line,
 -- name, all, saved, buses (the vehicle records), models, oldest, stop }
 -- or nil.
-function pick.existingLine(ownGroup, R, saved)
+function pick.existingLine(ownGroup, R, saved, errors)
 	local mine = set(call(R, "playerLines"))
 	local all, buses = {}, {}
 	for _, l in ipairs(list(call(R, "linesAt", ownGroup))) do
@@ -298,6 +315,18 @@ function pick.existingLine(ownGroup, R, saved)
 			if #bs > 0 or l == saved then
 				all[#all + 1] = l
 				buses[l] = bs
+			end
+		end
+	end
+	-- the saved line by its own stops: a line just made may not be listed
+	-- for the station group yet [推測], and the dialog made again right
+	-- after "路線を作る" must not offer a second line
+	if saved ~= nil and not buses[saved] and call(R, "isLine", saved) == true then
+		for _, g in ipairs(list(call(R, "lineStopGroups", saved))) do
+			if g == ownGroup then
+				all[#all + 1] = saved
+				buses[saved] = busesOf(saved, R)
+				break
 			end
 		end
 	end
@@ -337,9 +366,11 @@ function pick.existingLine(ownGroup, R, saved)
 		end
 	end
 	if oldest then
-		local a = call(R, "age", oldest.entity)
+		local a, why = call(R, "age", oldest.entity)
 		if type(a) == "table" and type(a.age) == "string" then
 			out.oldest = { age = a.age, purchaseTime = a.purchaseTime, vehicle = oldest.entity }
+		elseif errors then
+			addError(errors, "age of vehicle " .. tostring(oldest.entity) .. " not read: " .. tostring(why))
 		end
 	end
 	-- the town's stop: the line's first stop that is not the industry's
@@ -471,7 +502,7 @@ function pick.evaluate(industry, R, opts)
 			end
 			return res
 		end
-		local ex = pick.existingLine(own, R, opts.saved)
+		local ex = pick.existingLine(own, R, opts.saved, ev.errors)
 		local stopGroup = nil
 		if ex then
 			ev.mode = "existing"
