@@ -473,8 +473,8 @@ end
 -- Whether a path's last step ends at one of the nodes to, as BHP's
 -- findPath reads its arrive: the step's edge (edgeId, or [1]) in its
 -- entity's TRANSPORT_NETWORK (index + 1), one of whose conns is one of
--- to. true, false (the edge's ends were read and none is one of to), nil
--- (the edge, or every node of to, not read).
+-- to. true, false (an end of the edge was read and none is one of to), nil
+-- (the edge, no end of it, or every node of to, not read).
 function read.pathArrives(last, to)
 	local want, any = {}, false
 	for _, node in ipairs(to) do
@@ -488,11 +488,14 @@ function read.pathArrives(last, to)
 		if edge == nil then edge = last[1] end
 		local tn = read.comp(tonumber(edge.entity), "TRANSPORT_NETWORK")
 		local e = tn.edges[tonumber(edge.index) + 1]
-		local conns = { e.conns[1], e.conns[2] }
-		read2 = true
-		for _, c in ipairs(conns) do
-			local k = read.nodeKey(c)
-			if k and want[k] then found = true end
+		-- read2 only when an end gives a node key: an edge whose ends give
+		-- none says nothing of where the path ends (false would mislead the e2e)
+		for i = 1, 2 do
+			local k = read.nodeKey(e.conns[i])
+			if k then
+				read2 = true
+				if want[k] then found = true end
+			end
 		end
 	end)
 	if not read2 then return nil end

@@ -39,7 +39,7 @@ python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus press '{"button": "
 - `button`: `shown`、`why`（`editor`・`nobus`・`noworkplace`）。`noworkplace` は PERSON_CAPACITY が無いか capacity 0（バニラの `addWorkplaces` と同じ）。ウィンドウのセクションは、ほかに他社の産業（`ownershipState` が `Foreign`）でも出さない。地図エディタは `api.gui.game.isMapEditor()` で見分ける（`state` もセクションの join も。`why` は `editor`）。
 - `industryStop`: `group`（駅グループ）、`terminals[]`（`station`・`terminal` は 0 起点、`passengers`、`modes` = TransportMode の値）。
 - `mode`: `new`（路線が無い）・`existing`（4.4 の路線がある）・`nostop`（住人のいるバス停が無い）。`button.shown` が false なら無い。
-- `homeStop`: `group`・`name`・`residents`・`dist`（産業からの直線、m）・`path`（`ok`・`unknown`。路線があるときは `line`）・`pos`（`x`・`y`・`z`）・`fromLine`（路線の停留所を出したとき true）・`arrives`（`there`・`back`。経路の最後の edge の端に、行き先の node があったか: `true`＝あった、`false`＝端は読めたが無かった、無し＝読めない・経路が無い。`false` も今は `unknown` 扱い）。
+- `homeStop`: `group`・`name`・`residents`・`dist`（産業からの直線、m）・`path`（`ok`・`unknown`。路線があるときは `line`）・`pos`（`x`・`y`・`z`）・`fromLine`（路線の停留所を出したとき true）・`arrives`（`there`・`back`。経路の最後の edge の端に、行き先の node があったか: `true`＝あった、`false`＝端は読めたが無かった、無し＝読めない（edge の端の node が 1 つも読めないときも）・経路が無い。`there`・`back` が両方とも無しなら `arrives` そのものが無い。`false` も今は `unknown` 扱い）。
 - `candidates[]`: 近い順。`group`・`name`・`dist`・`residents`・`excluded`（`noresidents`・`noroad`・`notchecked`、選ばれたもの・それより遠いものは無し）。選ばれた停留所より遠い候補の `residents` は数えていない（無し）。`checked`: 経路を調べた候補の数。路線があるときは無い（5 章の探索をしない）。
 - `busChoice`: `model`・`step`（1・2・3、売っていなければ 0）・`from`（1・2 は元の車両の entity、3 は騒音の値）・`skipped[]`（`step`・`why` = `none`・`notonsale`）・`list[]`（`model`・`name`・`capacity`・`noise`・`from`）。
 - `existingLine`: `line`・`name`・`all[]`・`models[]`（`model`・`name`・`n`）・`oldest`（`age`・`purchaseTime`・`vehicle`。読めないとき・バス 0 台は無し）・`saved`・`depot`（`depotFor` の答え、無ければ無し）・`buses`（バスの台数）。

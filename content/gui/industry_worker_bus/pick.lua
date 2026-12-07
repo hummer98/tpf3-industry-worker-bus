@@ -33,7 +33,13 @@ pick.MAX_PATH_CHECKS = 10
 -- A decision slower than this (ms) is logged once (spec 11 ms).
 pick.SLOW_MS = 100
 
-local unpack = table.unpack or unpack
+-- t[i] .. t[j], nils included. Not table.unpack(t, i, j): in the game's
+-- GUI Lua ("Lua 5.2") it gives the whole table, i and j ignored, and the
+-- global unpack is nil (IWB-1, measured 2026-12-08).
+local function unpackRange(t, i, j)
+	if i > j then return end
+	return t[i], unpackRange(t, i + 1, j)
+end
 
 -- R[name](...), guarded: nil when R has no such read or it raised an error
 -- (a read that fails is a read that gives nothing, as BHP's game_read).
@@ -46,7 +52,7 @@ local function call(R, name, ...)
 	end
 	keep(pcall(f, ...))
 	if not packed[1] then return nil end
-	return unpack(packed, 2, packed.n)
+	return unpackRange(packed, 2, packed.n)
 end
 
 local function list(v)
@@ -232,14 +238,17 @@ end
 -- the base game's path search both ways from the stop's vehicle nodes.
 -- "ok", "noroad", or "unknown" (no search, or an answer not read: counted
 -- as linked, as BHP does). The second value is what R.findPath said of
--- each way's end ({ there, back }: true, false, nil), for the e2e to read.
+-- each way's end ({ there, back }: true, false, nil; no table when both
+-- are nil), for the e2e to read.
 function pick.pathBetween(group, ownGroup, R)
 	if call(R, "canFindPath") ~= true then return "unknown" end
 	local a, b = list(call(R, "stopNodes", group)), list(call(R, "stopNodes", ownGroup))
 	if #a == 0 or #b == 0 then return "unknown" end
 	local there, thereEnd = call(R, "findPath", a, b)
 	local back, backEnd = call(R, "findPath", b, a)
-	local arrives = { there = thereEnd, back = backEnd }
+	-- none read: no table, so the state command hands out no empty arrives
+	local arrives = nil
+	if thereEnd ~= nil or backEnd ~= nil then arrives = { there = thereEnd, back = backEnd } end
 	if there == false or back == false then return "noroad", arrives end
 	if there == nil or back == nil then return "unknown", arrives end
 	return "ok", arrives

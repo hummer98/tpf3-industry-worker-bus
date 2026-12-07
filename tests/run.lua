@@ -8,6 +8,19 @@
 
 local root = (arg and arg[0] or "tests/run.lua"):match("^(.*)/tests/[^/]*$") or "."
 
+-- IWB-1: the game's GUI Lua ("Lua 5.2", measured 2026-12-08) gives the
+-- whole table from table.unpack(t, i, j), i and j ignored, and has no global
+-- unpack. luajit's unpack is right, so a ranged unpack in the mod passed here
+-- and failed in the game. With --tf3-unpack the whole run is made under that
+-- game's table.unpack; the plain run starts that run too (at the end).
+local realUnpack = table.unpack or unpack
+local TF3_UNPACK = arg and arg[1] == "--tf3-unpack"
+if TF3_UNPACK then
+	table.unpack = function(t) return realUnpack(t, 1, #t) end
+	unpack = nil
+	print("(run with the game's table.unpack: i and j ignored, no global unpack)")
+end
+
 local loaders = package.loaders or package.searchers
 table.insert(loaders, 2, function(name)
 	local rel = name:match("^hummer_industry_worker_bus::/(.*)$")
@@ -1434,6 +1447,17 @@ test("findPath: an empty path is no way; true only when the last edge is seen to
 	r, arrives = read.findPath(from, { {} })
 	eq(r, nil)
 	eq(arrives, nil)
+	-- the edge read but its conns give no node (no entity): nil, not false
+	read = stubPathApi({ { edgeId = { entity = 50, index = 0 } } }, { [50] = {} })
+	eq(read.pathArrives({ edgeId = { entity = 50, index = 0 } }, to), nil, "conns {}")
+	r, arrives = read.findPath(from, to)
+	eq(r, nil)
+	eq(arrives, nil)
+	read = stubPathApi({ { edgeId = { entity = 50, index = 0 } } }, { [50] = { {}, {} } })
+	eq(read.pathArrives({ edgeId = { entity = 50, index = 0 } }, to), nil, "conns with no entity")
+	-- one end read, not one of to: false
+	read = stubPathApi({ { edgeId = { entity = 50, index = 0 } } }, { [50] = { {}, { entity = 7, index = 2 } } })
+	eq(read.pathArrives({ edgeId = { entity = 50, index = 0 } }, to), false)
 	-- the [1] form of a step
 	read = stubPathApi({ { { entity = 50, index = 0 }, true } }, { [50] = { { entity = 9, index = 1 }, { entity = 8, index = 0 } } })
 	eq(read.findPath(from, to), true)
@@ -1454,13 +1478,29 @@ test("the path's ends are kept on the home stop (arrives) and in the state comma
 	eq(ev.homeStop.arrives.there, false)
 	eq(ev.homeStop.arrives.back, true)
 	-- the probe's state hands it out
-	local f = assert(io.open(root .. "/content/remote_probe_ext.lua"))
-	local src = f:read("*a")
-	f:close()
-	truthy(src:find("arrives = h.arrives and { there = h.arrives.there, back = h.arrives.back }", 1, true))
+	local ext = loadExt(W)
+	ext._test.env.reader = function() return R end
+	local res, err = ext.commands.state.run({ industry = 100 }, probeCtx())
+	eq(err, nil)
+	eq(res.homeStop.path, "unknown")
+	eq(res.homeStop.arrives.there, false)
+	eq(res.homeStop.arrives.back, true)
+	-- both ends not read: no arrives table, in the decision or the state
+	R.findPath = function() return true, nil end
+	ev = pick.evaluate(100, R, {})
+	eq(ev.homeStop.path, "ok")
+	eq(ev.homeStop.arrives, nil, "no table when there and back are nil")
+	res = ext.commands.state.run({ industry = 100 }, probeCtx())
+	eq(res.homeStop.path, "ok")
+	eq(res.homeStop.arrives, nil, "the state hands out no empty arrives")
+	-- one end read: the table, the other nil
+	R.findPath = function(from) if from[1] == g * 10 then return nil, false end return true, nil end
+	ev = pick.evaluate(100, R, {})
+	eq(ev.homeStop.arrives.there, false)
+	eq(ev.homeStop.arrives.back, nil)
 end)
 
-test("replace dialog: Esc order (the choice's onClick first, onClose after) replaces once", function()
+test("replace dialog: onClick then onClose (not the game's order) still replaces once, to be safe", function()
 	local REC = {}
 	_G.ug_require = function(name)
 		if name == "::/gui/menu/dialog_react_util.tl" then return { DialogWindow = REC } end
@@ -1482,13 +1522,14 @@ test("replace dialog: Esc order (the choice's onClick first, onClose after) repl
 			function() session.confirmReplace(s, d, nil, asked) end, function() session.cancelReplace(s) end))
 		return shown
 	end
-	-- "入れ替える" by Enter/Esc order: onClick, then onClose
+	-- "入れ替える": onClick, then onClose (the game does not call them in this
+	-- order; kept to be safe)
 	local p = openIt()
 	p.choices[1].onClick()
 	p.onClose()
 	eq(B.count("replace"), 2, "replaced once, the later onClose does not undo or repeat it")
 	eq(s.confirm, nil)
-	-- "やめる" by Esc order: nothing replaced, the question gone
+	-- "やめる" the same way: nothing replaced, the question gone
 	p = openIt()
 	p.choices[2].onClick()
 	p.onClose()
@@ -1611,6 +1652,83 @@ test("game_build: the answers are read as BHP reads them (entities[1][1], result
 	_G.api = nil
 	package.loaded[P .. "game_build.lua"] = nil
 	package.loaded[P .. "game_read.lua"] = nil
+end)
+
+test("IWB-1 regression: pick's guarded reads give the read's values, not pcall's true", function()
+	-- the industry's stop is found (it was nil, "nocon" with the game's
+	-- table.unpack: constructionOf answered true)
+	local W, g = basic()
+	local ev = pick.evaluate(100, fakeReader(W), {})
+	eq(ev.button.shown, true, "not nobus")
+	eq(ev.industryStop.group, 120)
+	eq(ev.homeStop.group, g)
+end)
+
+test("IWB-1 regression: guard.call and guard.wrap keep the values and their count, nils included", function()
+	local guard = require(P .. "guard.lua")
+	local emitted = 0
+	local emit = guard.env.emit
+	guard.env.emit = function() emitted = emitted + 1 end
+	guard.reset()
+	local function pack(...) return { n = select("#", ...), ... } end
+	-- call: true and the results
+	local got = pack(guard.call("t", function(a, b, c) return c, b, a end, 1, nil, 3))
+	eq(got.n, 4, "true and three values")
+	eq(got[1], true)
+	eq(got[2], 3)
+	eq(got[3], nil)
+	eq(got[4], 1)
+	-- the arguments keep their count, nils in the middle and at the end
+	got = pack(guard.call("t", function(...) return select("#", ...) end, nil, 2, nil))
+	eq(got[2], 3, "three arguments passed")
+	-- wrap: the results without the true
+	local w = guard.wrap("t", function(a) return a, nil, "z" end, "fb")
+	got = pack(w(7))
+	eq(got.n, 3)
+	eq(got[1], 7)
+	eq(got[2], nil)
+	eq(got[3], "z")
+	got = pack(guard.wrap("t", function() end, "fb")())
+	eq(got.n, 0, "nothing returned gives nothing")
+	-- an error: false and the message from call, the fallback from wrap
+	local ok, msg = guard.call("t", function() error("boom") end)
+	eq(ok, false)
+	truthy(tostring(msg):find("boom", 1, true))
+	eq(guard.wrap("t2", function() error("boom") end, "fb")(), "fb")
+	truthy(emitted >= 1, "the error was logged")
+	guard.env.emit = emit
+	guard.reset()
+end)
+
+test("IWB-1: no ranged unpack call is left in the mod's Lua", function()
+	local p = assert(io.popen("find '" .. root .. "/content' -name '*.lua'"))
+	local files = {}
+	for line in p:lines() do files[#files + 1] = line end
+	p:close()
+	truthy(#files > 5, "the mod's files were found")
+	local bad = {}
+	for _, path in ipairs(files) do
+		local n = 0
+		for line in io.lines(path) do
+			n = n + 1
+			local code = " " .. line:gsub("%-%-.*$", "")
+			for args in code:gmatch("[^%w_]unpack%s*(%b())") do
+				if args:find(",", 1, true) then bad[#bad + 1] = path:sub(#root + 2) .. ":" .. n end
+			end
+		end
+	end
+	eq(#bad, 0, "ranged unpack at " .. table.concat(bad, ", "))
+end)
+
+test("the whole run passes with the game's table.unpack (IWB-1)", function()
+	if TF3_UNPACK then return end
+	local function sh(s) return "'" .. tostring(s):gsub("'", "'\\''") .. "'" end
+	local lua = arg[-1] or "luajit"
+	print("\n--- the same tests under the game's table.unpack ---")
+	io.stdout:flush()
+	local r = os.execute(sh(lua) .. " " .. sh(arg[0]) .. " --tf3-unpack")
+	print("--- end of that run ---\n")
+	truthy(r == 0 or r == true, "a test failed under the game's table.unpack (see the run above)")
 end)
 
 print(string.format("\n%d passed, %d failed", passes, failures))

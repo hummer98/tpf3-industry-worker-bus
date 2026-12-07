@@ -39,7 +39,13 @@ function guard.reset()
 	seen, count = {}, 0
 end
 
-local unpack = table.unpack or unpack
+-- t[i] .. t[j], nils included. Not table.unpack(t, i, j): in the game's
+-- GUI Lua ("Lua 5.2") it gives the whole table, i and j ignored, and the
+-- global unpack is nil (IWB-1, measured 2026-12-08; pick.lua keeps the same one).
+local function unpackRange(t, i, j)
+	if i > j then return end
+	return t[i], unpackRange(t, i + 1, j)
+end
 
 local function pack(...)
 	return { n = select("#", ...), ... }
@@ -69,8 +75,8 @@ end
 -- first line (logged with the traceback).
 function guard.call(where, fn, ...)
 	local args = pack(...)
-	local res = pack(xpcall(function() return fn(unpack(args, 1, args.n)) end, withTraceback))
-	if res[1] then return unpack(res, 1, res.n) end
+	local res = pack(xpcall(function() return fn(unpackRange(args, 1, args.n)) end, withTraceback))
+	if res[1] then return unpackRange(res, 1, res.n) end
 	guard.report(where, res[2])
 	return false, firstLine(res[2])
 end
@@ -81,7 +87,7 @@ function guard.wrap(where, fn, fallback)
 	if type(fn) ~= "function" then return fn end
 	return function(...)
 		local res = pack(guard.call(where, fn, ...))
-		if res[1] then return unpack(res, 2, res.n) end
+		if res[1] then return unpackRange(res, 2, res.n) end
 		return fallback
 	end
 end
