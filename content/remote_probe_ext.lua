@@ -108,7 +108,8 @@ local function stateOf(ctx, ev, rep, saved)
 	if h then
 		out.homeStop = { group = h.group, name = h.name, residents = h.residents, dist = h.dist,
 			path = h.path or (h.fromLine and "line" or nil), pos = h.x and { x = h.x, y = h.y, z = h.z } or nil,
-			fromLine = h.fromLine == true }
+			fromLine = h.fromLine == true,
+			arrives = h.arrives and { there = h.arrives.there, back = h.arrives.back } or nil }
 	end
 	if ev.candidates then
 		local cs = {}

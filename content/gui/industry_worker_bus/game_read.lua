@@ -428,7 +428,11 @@ read.clockMs = clockMs
 
 -- Whether a bus finds a way from one of the nodes from to one of to (the
 -- base game's findPathNodeToNode with BUS): true, false (no way), nil (not
--- asked or not read).
+-- asked or not read). The second value is what read.pathArrives said of
+-- the path's end (true, false, nil; nil also when there was no path to
+-- look at), kept for the e2e: a path whose end is not seen at one of to
+-- counts as not read (nil), not as no way, since that the end node is one
+-- of the last edge's conns is not measured in the game [推測].
 function read.findPath(from, to)
 	local mode = enum("TransportMode.BUS")
 	if mode == nil or type(from) ~= "table" or type(to) ~= "table" or #from == 0 or #to == 0 then return nil end
@@ -447,7 +451,9 @@ function read.findPath(from, to)
 	pcall(function() n = #path end)
 	if n == nil then return nil end
 	if n == 0 then return false end
-	return read.pathArrives(path[n], to)
+	local arrives = read.pathArrives(path[n], to)
+	if arrives == true then return true, true end
+	return nil, arrives
 end
 
 -- A NodeId as text ("entity.index"), to compare two of them (BHP's
@@ -455,7 +461,11 @@ end
 -- identity [推測]). nil when it has no entity and index to read.
 function read.nodeKey(n)
 	if n == nil then return nil end
-	local ok, k = pcall(function() return tostring(n.entity) .. "." .. tostring(n.index) end)
+	local ok, k = pcall(function()
+		local e, i = n.entity, n.index
+		if e == nil or i == nil then return nil end
+		return tostring(e) .. "." .. tostring(i)
+	end)
 	if ok then return k end
 	return nil
 end
@@ -463,14 +473,15 @@ end
 -- Whether a path's last step ends at one of the nodes to, as BHP's
 -- findPath reads its arrive: the step's edge (edgeId, or [1]) in its
 -- entity's TRANSPORT_NETWORK (index + 1), one of whose conns is one of
--- to. true, false (the path ends elsewhere), nil (not read: counted as
--- linked, as an answer not read).
+-- to. true, false (the edge's ends were read and none is one of to), nil
+-- (the edge, or every node of to, not read).
 function read.pathArrives(last, to)
-	local want = {}
+	local want, any = {}, false
 	for _, node in ipairs(to) do
 		local k = read.nodeKey(node)
-		if k then want[k] = true end
+		if k then want[k] = true any = true end
 	end
+	if not any then return nil end
 	local found, read2 = false, false
 	pcall(function()
 		local edge = last.edgeId

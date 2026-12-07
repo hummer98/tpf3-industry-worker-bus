@@ -1406,27 +1406,124 @@ local function stubPathApi(path, conns)
 	return require(P .. "game_read.lua")
 end
 
-test("findPath: an empty path is no way; the last edge must end at one of to", function()
+test("findPath: an empty path is no way; true only when the last edge is seen to end at one of to", function()
 	local from, to = { { entity = 1, index = 0 } }, { { entity = 9, index = 1 } }
 	local read = stubPathApi({}, {})
 	eq(read.findPath(from, to), false, "an empty path is not true")
 	read = stubPathApi(nil, {})
 	eq(read.findPath(from, to), false)
-	-- the last edge (entity 50, index 0) ends at node 9.1: true
+	-- the last edge (entity 50, index 0) ends at node 9.1: true, arrives true
 	read = stubPathApi({ { edgeId = { entity = 40, index = 0 } }, { edgeId = { entity = 50, index = 0 } } },
 		{ [50] = { { entity = 8, index = 0 }, { entity = 9, index = 1 } } })
-	eq(read.findPath(from, to), true)
-	-- it ends elsewhere: false
+	local r, arrives = read.findPath(from, to)
+	eq(r, true)
+	eq(arrives, true)
+	-- it is seen to end elsewhere: not read (nil), not no way; arrives false kept
 	read = stubPathApi({ { edgeId = { entity = 50, index = 0 } } }, { [50] = { { entity = 8, index = 0 }, { entity = 7, index = 2 } } })
-	eq(read.findPath(from, to), false)
-	-- the edge not read: nil (counted as linked by pick)
+	r, arrives = read.findPath(from, to)
+	eq(r, nil, "an end not seen at to is unknown, not false")
+	eq(arrives, false, "what was seen is kept for the e2e")
+	-- the edge not read: nil, arrives nil
 	read = stubPathApi({ { edgeId = { entity = 51, index = 0 } } }, {})
-	eq(read.findPath(from, to), nil)
+	r, arrives = read.findPath(from, to)
+	eq(r, nil)
+	eq(arrives, nil)
+	-- no node of to read (want empty): nil, even with the edge read
+	read = stubPathApi({ { edgeId = { entity = 50, index = 0 } } }, { [50] = { { entity = 8, index = 0 }, { entity = 7, index = 2 } } })
+	eq(read.pathArrives({ edgeId = { entity = 50, index = 0 } }, { {} }), nil, "to with no node read")
+	r, arrives = read.findPath(from, { {} })
+	eq(r, nil)
+	eq(arrives, nil)
 	-- the [1] form of a step
 	read = stubPathApi({ { { entity = 50, index = 0 }, true } }, { [50] = { { entity = 9, index = 1 }, { entity = 8, index = 0 } } })
 	eq(read.findPath(from, to), true)
 	_G.api = nil
 	package.loaded[P .. "game_read.lua"] = nil
+end)
+
+test("the path's ends are kept on the home stop (arrives) and in the state command", function()
+	local W, g = basic()
+	local R = fakeReader(W)
+	R.findPath = function(from, to)
+		if from[1] == g * 10 then return nil, false end
+		return true, true
+	end
+	local ev = pick.evaluate(100, R, {})
+	eq(ev.mode, "new")
+	eq(ev.homeStop.path, "unknown", "an end seen elsewhere counts as linked")
+	eq(ev.homeStop.arrives.there, false)
+	eq(ev.homeStop.arrives.back, true)
+	-- the probe's state hands it out
+	local f = assert(io.open(root .. "/content/remote_probe_ext.lua"))
+	local src = f:read("*a")
+	f:close()
+	truthy(src:find("arrives = h.arrives and { there = h.arrives.there, back = h.arrives.back }", 1, true))
+end)
+
+test("replace dialog: Esc order (the choice's onClick first, onClose after) replaces once", function()
+	local REC = {}
+	_G.ug_require = function(name)
+		if name == "::/gui/menu/dialog_react_util.tl" then return { DialogWindow = REC } end
+		error("no " .. name)
+	end
+	package.loaded[P .. "replace_dialog.lua"] = nil
+	local rd = require(P .. "replace_dialog.lua")
+	local shown = nil
+	local windows = { addWindow = function(r, key, params) shown = params end, removeWindow = function() end }
+	local W, g = basic()
+	line(W, 50, { g, 120 }, { { models = { 11 }, purchase = 5 }, { models = { 11 }, purchase = 6 } })
+	local B = fakeBuilder(W)
+	local d = deps(W, B)
+	local s = session.open(100, d)
+	local function openIt()
+		session.press(s, "replace", d)
+		local asked = s.confirm
+		truthy(rd.open(windows, { title = "t", text = s.confirm.text, ok = "ok", cancel = "cancel" },
+			function() session.confirmReplace(s, d, nil, asked) end, function() session.cancelReplace(s) end))
+		return shown
+	end
+	-- "入れ替える" by Enter/Esc order: onClick, then onClose
+	local p = openIt()
+	p.choices[1].onClick()
+	p.onClose()
+	eq(B.count("replace"), 2, "replaced once, the later onClose does not undo or repeat it")
+	eq(s.confirm, nil)
+	-- "やめる" by Esc order: nothing replaced, the question gone
+	p = openIt()
+	p.choices[2].onClick()
+	p.onClose()
+	eq(B.count("replace"), 2)
+	eq(s.confirm, nil)
+	_G.ug_require = nil
+end)
+
+test("dialog.lua: the note and result rows keep font-scale-body", function()
+	local f = assert(io.open(root .. "/content/gui/industry_worker_bus/dialog.lua"))
+	local src = f:read("*a")
+	f:close()
+	truthy(src:find('txt(T(n.key, n.values), text.classOf(n.key) .. ", font-scale-body")', 1, true), "note rows")
+	truthy(src:find('txt(T(s.result.key, s.result.values), text.classOf(s.result.key) .. ", font-scale-body")', 1, true), "result row")
+end)
+
+test("the age read as nil and why puts the why in errors", function()
+	local W, g = basic()
+	local vs = line(W, 50, { g, 120 }, { { models = { 11 }, purchase = 5 } })
+	local R = fakeReader(W)
+	R.age = function() return nil, "no PURCHASE_TIME" end
+	local ev = pick.evaluate(100, R, {})
+	eq(ev.existingLine.oldest, nil)
+	local found = false
+	for _, e in ipairs(ev.errors) do
+		if e == "age of vehicle " .. tostring(vs[1].entity) .. " not read: no PURCHASE_TIME" then found = true end
+	end
+	truthy(found, "the why is in errors")
+end)
+
+test("the card's join asks read.isMapEditor", function()
+	local f = assert(io.open(root .. "/content/gui/iwb_industry_card.script.lua"))
+	local src = f:read("*a")
+	f:close()
+	truthy(src:find("pick.button(entity, read, read.isMapEditor())", 1, true))
 end)
 
 -- a stub api for game_build's commands: what is sent, and the answers

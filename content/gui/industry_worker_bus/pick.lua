@@ -231,16 +231,18 @@ end
 -- Whether a stop and the industry's stop are linked by road (spec 5.4):
 -- the base game's path search both ways from the stop's vehicle nodes.
 -- "ok", "noroad", or "unknown" (no search, or an answer not read: counted
--- as linked, as BHP does).
+-- as linked, as BHP does). The second value is what R.findPath said of
+-- each way's end ({ there, back }: true, false, nil), for the e2e to read.
 function pick.pathBetween(group, ownGroup, R)
 	if call(R, "canFindPath") ~= true then return "unknown" end
 	local a, b = list(call(R, "stopNodes", group)), list(call(R, "stopNodes", ownGroup))
 	if #a == 0 or #b == 0 then return "unknown" end
-	local there = call(R, "findPath", a, b)
-	local back = call(R, "findPath", b, a)
-	if there == false or back == false then return "noroad" end
-	if there == nil or back == nil then return "unknown" end
-	return "ok"
+	local there, thereEnd = call(R, "findPath", a, b)
+	local back, backEnd = call(R, "findPath", b, a)
+	local arrives = { there = thereEnd, back = backEnd }
+	if there == false or back == false then return "noroad", arrives end
+	if there == nil or back == nil then return "unknown", arrives end
+	return "ok", arrives
 end
 
 -- The home stop (spec 5.4): nearest first, the first with 1 resident or
@@ -261,7 +263,8 @@ function pick.homeStop(industry, ownGroup, R, res, errors)
 				c.excluded = "noresidents"
 			else
 				checked = checked + 1
-				local p = pick.pathBetween(c.group, ownGroup, R)
+				local p, arrives = pick.pathBetween(c.group, ownGroup, R)
+				c.arrives = arrives
 				if p == "noroad" then
 					c.excluded = "noroad"
 				else

@@ -9,7 +9,8 @@
 -- (no colour). "入れ替える" left, "やめる" right and the one Enter and Esc
 -- press (the first choice that is not secondary takes the focus; base's
 -- pause menu has its "Cancel" so); a click outside closes it (base's
--- closeOnPressOutside) and does nothing.
+-- closeOnPressOutside, which calls onClose only) and cancels, as "やめる"
+-- does.
 -- Main thread only (a click's callback). Base's module is read when a
 -- dialog opens, not when this loads.
 local read = require "hummer_industry_worker_bus::/gui/industry_worker_bus/game_read.lua"
