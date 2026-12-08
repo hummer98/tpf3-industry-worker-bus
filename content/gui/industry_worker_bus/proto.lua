@@ -42,17 +42,18 @@ local KINDS = {
 }
 
 proto.COMMANDS = {
-	state = { tag = "reads", args = { industry = { kind = "entity", required = true } },
+	state = { tag = "reads", args = { industry = { kind = "entity" }, group = { kind = "entity" } },
 		description = "what the dialog decides for an industry, read now (no dialog needed): button, industryStop, "
 			.. "homeStop, candidates, busChoice, existingLine, buttons, notes, errors, ms; and from the dialog side: "
-			.. "dialog (when open), dialogs, view, lastResult" },
+			.. "dialog (when open), dialogs, view, lastResult. Give industry, or group (a station group: stopSection "
+			.. "tells whether its stop tab shows the section and for which industry, as the tab decides)" },
 	saved = { tag = "reads", args = {}, description = "the save's record: industry -> the line this mod made" },
 	errors = { tag = "reads", args = {}, description = "the errors the dialog side caught (the newest 10)" },
 	result = { tag = "reads", args = { seq = { kind = "positive", required = true } },
 		description = "the report of an earlier changing command by its seq (when its answer came back queued)" },
 	open = { tag = "changes", args = { industry = { kind = "entity", required = true } },
-		description = "open the dialog for an industry, as the industry window's button (an industry window with the "
-			.. "section, or the dialog, must be open)" },
+		description = "open the dialog for an industry, as the section's button (an industry window on its stop tab "
+			.. "with the section, or the dialog, must be open)" },
 	choose = { tag = "changes", args = { model = { kind = "entity" }, count = { kind = "count" } },
 		description = "choose the bus (model id) and/or the count (1-4) in the open dialog" },
 	press = { tag = "changes", args = { button = { kind = "button", required = true } },

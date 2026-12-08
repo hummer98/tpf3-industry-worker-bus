@@ -22,6 +22,8 @@
 --   R.modelName(model) -> string
 --   R.lineStopGroups(line) -> {group}                  R.age(vehicle) -> {age, purchaseTime}
 --   R.depotFor(line, x, y) -> depot                    R.clockMs() -> ms (optional)
+--   R.constructionOfStation(station) -> construction   R.constructionSubs(con) -> {entity}
+--   R.isIndustry(entity) -> bool
 local consist = require "hummer_industry_worker_bus::/gui/industry_worker_bus/consist.lua"
 
 local pick = {}
@@ -116,8 +118,8 @@ end
 -- 3 the button
 ------------------------------------------------------------------------
 
--- Whether the industry window shows the section (spec 3 出る条件): not in
--- the map editor, the industry has a stop buses can use, and it has
+-- Whether the section shows for the industry (spec 3 出る条件; the stop
+-- tab asks through pick.stopButton): not in the map editor, the industry has a stop buses can use, and it has
 -- workplaces (PERSON_CAPACITY). { shown, why = "editor" | "nobus" |
 -- "noworkplace" }, and the stop found (nil when none).
 function pick.button(industry, R, isEditor)
@@ -135,18 +137,66 @@ function pick.button(industry, R, isEditor)
 	return { shown = true }, stop
 end
 
--- The industry window section's condition (iwb_industry_card.res.lua):
--- what the window's params tell without a game call (the condition runs
--- in a recipe body, maybe a worker thread). Not another company's industry
--- (base shows its boosters only then, industry_eow.script.tl 767), and
--- workplaces as base's window counts them (state.addWorkplaces:
--- PERSON_CAPACITY capacity above 0, industry.tl 177-180) [ソース]. The map
--- editor is told in the join (pick.button, R.isMapEditor).
-function pick.sectionCondition(params)
+-- The industry whose own stop (pick.industryStop) is this station group,
+-- the other way round from pick.industryStop: the group's stations, the
+-- construction of each (streetConnectorSystem.getConstructionEntityForStation,
+-- as base's station window asks, station_group.tl 1321 [ソース]), and of its
+-- subconstructions the one that is an INDUSTRY. Only an industry whose own
+-- stop is this very group counts (an industry with two groups shows the
+-- section in one stop tab only, the one its dialog uses). Returns the
+-- industry, or nil and why: "nogroup" (no station read), "nocon" (no
+-- station of the group belongs to a construction: a town's street stop),
+-- "noindustry" (the constructions hold no industry: a town's bus station),
+-- "otherstop" (an industry, whose own stop is another group).
+function pick.industryOfGroup(group, R)
+	local stations = list(call(R, "groupStations", group))
+	if #stations == 0 then return nil, "nogroup" end
+	local why = "nocon"
+	local seenCon, seenInd = {}, {}
+	for _, st in ipairs(stations) do
+		local con = call(R, "constructionOfStation", st)
+		if type(con) == "number" and con >= 0 and not seenCon[con] then
+			seenCon[con] = true
+			if why == "nocon" then why = "noindustry" end
+			for _, sub in ipairs(list(call(R, "constructionSubs", con))) do
+				if not seenInd[sub] and call(R, "isIndustry", sub) == true then
+					seenInd[sub] = true
+					local own = pick.industryStop(sub, R)
+					if own and own.group == group then return sub end
+					why = "otherstop"
+				end
+			end
+		end
+	end
+	return nil, why
+end
+
+-- Whether the stop tab (the station window's content, also the industry
+-- window's stop tab) shows the section for this station group (spec 3
+-- 出る条件): not in the map editor, the group is an industry's own stop
+-- (pick.industryOfGroup), and pick.button's conditions for that industry.
+-- { shown, why = "editor" | "nogroup" | "nocon" | "noindustry" |
+-- "otherstop" | pick.button's, industry (when found) }.
+function pick.stopButton(group, R, isEditor)
+	if isEditor == nil then isEditor = call(R, "isMapEditor") == true end
+	if isEditor then return { shown = false, why = "editor" } end
+	if type(group) ~= "number" or group < 0 then return { shown = false, why = "nogroup" } end
+	local industry, why = pick.industryOfGroup(group, R)
+	if not industry then return { shown = false, why = why } end
+	local b = pick.button(industry, R, false)
+	return { shown = b.shown == true, why = b.why, industry = industry }
+end
+
+-- The stop tab section's condition (iwb_stop_card.res.lua): what the
+-- extension point's params tell without a game call (the condition runs in
+-- a recipe body, maybe a worker thread). Not another company's stop
+-- (ownershipState "Foreign"; base's useOwnershipStepState gives "Player",
+-- "None" or "Foreign", eow_extension_util.tl 5-17 [ソース]). Whether an
+-- industry's own stop is "Player" or "None" is not on record, so both
+-- pass. The rest is decided in the join (pick.stopButton).
+function pick.stopSectionCondition(params)
 	if type(params) ~= "table" then return true end
 	if params.ownershipState == "Foreign" then return false end
-	local st = params.state
-	if type(st) == "table" and st.addWorkplaces == false then return false end
 	return true
 end
 

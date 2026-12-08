@@ -136,17 +136,53 @@ local function build()
 		return string.format("%d", math.floor(d / 10 + 0.5) * 10)
 	end
 
+	-- the dialog's close (below)
+	local close
+
+	-- The line's window, as base's line manager opens it ("open the line
+	-- window": react.fireEvent(nil, "selectEntity", { entity, stack = true }),
+	-- line_vehicle_mgmt/manager_window.tl 2270-2281 [ソース]). stack: the
+	-- other windows (the industry window) stay. Whether the event works when
+	-- sent from a command's answer (finish runs in the callback) is not on
+	-- record [推測]: the e2e looks (spec 7.1 5). { sent, why }.
+	local function openLineWindow(line)
+		local ok, err = pcall(react.fireEvent, nil, "selectEntity", { entity = line, stack = true })
+		return { sent = ok, line = line, why = not ok and tostring(err) or nil }
+	end
+
+	-- The end of a press (session's onDone): a "路線を作る" that went well
+	-- (session.closesAfter, s.openLine) closes the dialog and then opens the
+	-- new line's window (spec 7.1 5, the user's 「1. A」 2026-12-08); else the
+	-- dialog is drawn again with its result.
+	local function afterPress(s)
+		if s and s.openLine and s == session.current() then
+			local line = s.openLine
+			s.openLine = nil
+			close()
+			local w = openLineWindow(line)
+			local r = session.lastResult()
+			if r then
+				r.closed = true
+				r.lineWindow = w
+			end
+			if not w.sent then read.log("linewindow", "the line window did not open: " .. tostring(w.why)) end
+			changed()
+			return
+		end
+		changed()
+	end
+
 	-- "入れ替える": base's confirmation dialog first (spec 7.3). After
 	-- (when called by the remote probe's press): "入れ替える" pressed too.
 	local function askReplace(s, alsoConfirm)
-		local r = session.press(s, "replace", deps, changed)
+		local r = session.press(s, "replace", deps, afterPress)
 		if not r.asked then return r end
 		local windows = opened and windowsOf(opened.gameCtx)
 		local d = { title = T("IWB_TITLE", { industry = s.industryName or "" }), text = s.confirm.text,
 			ok = T("IWB_REPLACE_OK"), cancel = T("IWB_REPLACE_CANCEL") }
 		local asked = s.confirm
 		local shown = replaceDialog.open(windows, d, function()
-			session.confirmReplace(s, deps, changed, asked)
+			session.confirmReplace(s, deps, afterPress, asked)
 			changed()
 		end, function()
 			session.cancelReplace(s)
@@ -170,7 +206,7 @@ local function build()
 		local s = session.current()
 		if not s then return { sent = false, why = "closed" } end
 		if which == "replace" then return askReplace(s, alsoConfirm) end
-		local r = session.press(s, which, deps, changed)
+		local r = session.press(s, which, deps, afterPress)
 		changed()
 		return r
 	end
@@ -265,9 +301,10 @@ local function build()
 
 	local Window = nil
 
-	-- Closes the dialog (its ×, the probe's close): the replace question
-	-- and the mark go with it (spec 9). Main thread.
-	local function close()
+	-- Closes the dialog (its ×, the probe's close, a "路線を作る" that went
+	-- well): the replace question and the mark go with it (spec 9). Main
+	-- thread (a click, a join, or a command's answer).
+	close = function()
 		local windows = opened and windowsOf(opened.gameCtx)
 		if windows then
 			replaceDialog.close(windows)
@@ -347,8 +384,10 @@ local function build()
 		end,
 		snapshot = function()
 			local s = session.current()
+			-- lastResult from the session, not the dialog: kept after the
+			-- dialog closed (a "路線を作る" that went well closes it)
 			return { dialog = session.report(s), dialogs = session.count(), view = s and s.view or nil,
-				lastResult = s and s.lastResult or nil }
+				lastResult = session.lastResult() }
 		end,
 	})
 

@@ -4,6 +4,7 @@
 -- it nothing here runs, and loading it makes no globals and does nothing.
 --
 --   tf3ctl.py --owner bhp mod hummer_industry_worker_bus state '{"industry": 15769}' --read-only
+--   tf3ctl.py --owner bhp mod hummer_industry_worker_bus state '{"group": 15782}' --read-only
 --   tf3ctl.py --owner bhp mod hummer_industry_worker_bus open '{"industry": 15769}'
 --
 -- The commands and their fields: docs/e2e.md.
@@ -12,14 +13,15 @@
 -- does not live (react's recipes run in their own state). So, as Bus &
 -- Tram Hub Planner's remote_probe_ext.lua:
 --   state works the dialog's decisions out here, with the same pure code
---     the dialog runs (pick.lua) on the game read here (game_read.lua): it
+--     the dialog runs (pick.lua) on the game read here (game_read.lua), for
+--     an industry or a station group (the stop tab's decision): it
 --     needs no dialog and no changing command first; what only the dialog
 --     knows (dialog, dialogs, view, lastResult) comes from what the dialog
 --     side last wrote (proto.REP_KEY);
 --   saved and errors read the GUI save data;
 --   open, choose, press, close leave a request in the GUI save data, which
---     the dialog side (bridge.lua, polled while an industry window with the
---     section or the dialog is open) runs through the functions the
+--     the dialog side (bridge.lua, polled while an industry window's stop tab
+--     with the section, or the dialog, is open) runs through the functions the
 --     buttons call, and answers in its report. Between frames the answer
 --     is waited for with an engine command that does nothing (a script
 --     event no script takes): its callback is the only later call here.
@@ -153,27 +155,52 @@ local function stateOf(ctx, ev, rep, saved)
 	return out
 end
 
+-- The stop tab's decision for a station group (pick.stopButton, as the
+-- section's join): { group, shown, why, industry }.
+local function stopSectionOf(group, R, isEditor)
+	local b = mods().pick.stopButton(group, R, isEditor)
+	return { group = group, shown = b.shown == true, why = b.why, industry = b.industry }
+end
+
 local function runState(args, ctx)
 	local M = mods()
 	local a, err = proto.check("state", args)
 	if not a then return nil, err end
-	local R = env.reader()
-	if type(R.constructionOf) ~= "function" or R.constructionOf(a.industry) == nil then
-		return nil, "entity " .. string.format("%d", a.industry) .. " has no construction: not an industry "
-			.. "(tf3ctl entities --kind industry)"
+	if (a.industry == nil) == (a.group == nil) then
+		return nil, "state: give industry or group (one of them)"
 	end
-	local saved = M.store.lineOf(a.industry, R.isLine)
+	local R = env.reader()
 	local isEditor = nil
 	if type(R.isMapEditor) == "function" then
 		local okE, e = pcall(R.isMapEditor)
 		isEditor = okE and e == true
 	end
+	local section = nil
+	if a.group ~= nil then
+		section = stopSectionOf(a.group, R, isEditor)
+		-- no industry: what the tab decided, and what the dialog side wrote
+		if not section.industry then
+			local rep = plain(env.getData(proto.REP_KEY))
+			local out = { stopSection = section, dialog = rep and type(rep.dialog) == "table" and rep.dialog or { open = false },
+				dialogs = rep and tonumber(rep.dialogs) or 0 }
+			if rep and type(rep.lastResult) == "table" then out.lastResult = rep.lastResult end
+			return out
+		end
+		a.industry = section.industry
+	end
+	if type(R.constructionOf) ~= "function" or R.constructionOf(a.industry) == nil then
+		return nil, "entity " .. string.format("%d", a.industry) .. " has no construction: not an industry "
+			.. "(tf3ctl entities --kind industry)"
+	end
+	local saved = M.store.lineOf(a.industry, R.isLine)
 	local ev = M.pick.evaluate(a.industry, R, { saved = saved, isEditor = isEditor })
 	if type(ev.ms) == "number" and ev.ms > M.pick.SLOW_MS and R.log then
 		pcall(R.log, "slow" .. tostring(a.industry), string.format("deciding for industry %d took %d ms", a.industry,
 			math.floor(ev.ms + 0.5)))
 	end
-	return stateOf(ctx, ev, plain(env.getData(proto.REP_KEY)), saved)
+	local out = stateOf(ctx, ev, plain(env.getData(proto.REP_KEY)), saved)
+	out.stopSection = section
+	return out
 end
 
 local function runSaved(args, ctx)
@@ -225,8 +252,9 @@ local function sendAndWait(ctx, name, a)
 		if rep then return finish(answerOf(rep)) end
 		if ctx.appTime() - started > pickup then
 			env.setData(proto.REQ_KEY, proto.withoutRequest(plain(env.getData(proto.REQ_KEY)), seq))
-			return finish(nil, string.format("no answer in %g s: an industry window with the Worker bus section, or "
-				.. "the dialog, must be open to take the command", pickup))
+			return finish(nil, string.format("no answer in %g s: an industry window on its stop tab with the Worker bus "
+				.. "section, or the dialog, must be open to take the command (tf3ctl window --entity <the industry's "
+				.. "station> opens it on that tab)", pickup))
 		end
 		if inSend then return queued("sent") end
 		inSend = true

@@ -1,5 +1,5 @@
 -- Industry Worker Bus: the dialog side of the remote probe's commands (spec
--- 11), in react's Lua state. While an industry window shows the section or
+-- 11), in react's Lua state. While a stop tab shows the section or
 -- the dialog is open, hosts poll the requests (proto.REQ_KEY) every POLL
 -- seconds on the main thread (react.enqueueJoin) and run each through the
 -- controller dialog.lua hands over (the functions the buttons call); the
@@ -67,7 +67,7 @@ local function run(req, gameCtx)
 	local a = type(req.args) == "table" and req.args or {}
 	local ok, res, err = pcall(function()
 		if req.op == "open" then
-			if not gameCtx then return nil, "no window container here (open an industry window first)" end
+			if not gameCtx then return nil, "no window container here (open an industry window on its stop tab first)" end
 			return controller.open(gameCtx, tonumber(a.industry))
 		elseif req.op == "choose" then
 			return controller.choose(tonumber(a.model), tonumber(a.count))

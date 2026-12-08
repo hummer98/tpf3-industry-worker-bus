@@ -64,7 +64,12 @@ local RES = 0 -- LandUseType.RESIDENTIAL in the fake enum (a value, not a number
 local function newWorld()
 	local W = {
 		industries = { [100] = { con = 101, x = 0, y = 0 } },
-		cons = { [101] = { stations = { 110 } } },
+		-- subs: the construction's subconstructions (the industry and its
+		-- station, as base's ConstructionWindow makes its tabs of)
+		cons = { [101] = { stations = { 110 }, subs = { 100, 110 } } },
+		-- station -> its construction (getConstructionEntityForStation); a
+		-- town's street stop has none
+		stationCon = { [110] = 101 },
 		stationGroup = { [110] = 120 },
 		groups = { [120] = { stations = { 110 }, bus = true, terms = { { { passengers = true, modes = { [3] = true, [4] = true } } } },
 			x = 0, y = 0, z = 0, name = "Clay pit stop" } },
@@ -191,6 +196,10 @@ local function fakeReader(W)
 		return a
 	end
 	function R.depotFor() return W.depot end
+	function R.constructionOfStation(st) return W.stationCon[st] end
+	function R.constructionSubs(con) return W.cons[con] and W.cons[con].subs or {} end
+	function R.isIndustry(e) return W.industries[e] ~= nil end
+	function R.isMapEditor() return W.editor == true end
 	return R
 end
 
@@ -1389,17 +1398,18 @@ test("the age not read leaves one line in errors", function()
 	truthy(found)
 end)
 
-test("the section's condition: another company's industry, no workplaces", function()
-	eq(pick.sectionCondition({ ownershipState = "Foreign", state = { addWorkplaces = true } }), false)
-	eq(pick.sectionCondition({ ownershipState = "Own", state = { addWorkplaces = true } }), true)
-	eq(pick.sectionCondition({ state = { addWorkplaces = false } }), false)
-	eq(pick.sectionCondition({ state = {} }), true, "not given: decided in the join")
-	eq(pick.sectionCondition(nil), true)
+test("the stop tab section's condition: another company's stop only is left out", function()
+	eq(pick.stopSectionCondition({ ownershipState = "Foreign" }), false)
+	eq(pick.stopSectionCondition({ ownershipState = "Player" }), true)
+	eq(pick.stopSectionCondition({ ownershipState = "None" }), true, "an industry's stop may be None: not on record")
+	eq(pick.stopSectionCondition({}), true, "not given: decided in the join")
+	eq(pick.stopSectionCondition(nil), true)
+	eq(pick.sectionCondition, nil, "the industry tab's condition is gone")
 	-- the card's condition is this one
-	local f = assert(io.open(root .. "/content/gui/iwb_industry_card.script.lua"))
+	local f = assert(io.open(root .. "/content/gui/iwb_stop_card.script.lua"))
 	local src = f:read("*a")
 	f:close()
-	truthy(src:find("return pick.sectionCondition(params)", 1, true), "the card calls it")
+	truthy(src:find("return pick.stopSectionCondition(params)", 1, true), "the card calls it")
 end)
 
 -- a stub api for game_read.findPath: nodes {entity, index}; edges by entity
@@ -1561,10 +1571,10 @@ test("the age read as nil and why puts the why in errors", function()
 end)
 
 test("the card's join asks read.isMapEditor", function()
-	local f = assert(io.open(root .. "/content/gui/iwb_industry_card.script.lua"))
+	local f = assert(io.open(root .. "/content/gui/iwb_stop_card.script.lua"))
 	local src = f:read("*a")
 	f:close()
-	truthy(src:find("pick.button(entity, read, read.isMapEditor())", 1, true))
+	truthy(src:find("pick.stopButton(group, read, read.isMapEditor())", 1, true))
 end)
 
 -- a stub api for game_build's commands: what is sent, and the answers
@@ -1707,7 +1717,7 @@ end)
 -- the dialog.lua module on a fake builtin and react: each widget is its
 -- table with _w = its name; useState hands the state the test chose
 local function fakeDialog()
-	local F = { old = 0, expiredOld = 0, windows = { added = 0 } }
+	local F = { old = 0, expiredOld = 0, windows = { added = 0 }, events = {}, calls = {} }
 	-- only what game_read touches before its pcalls (read.name)
 	_G.api = { engine = { util = {} }, gui = { game = {} } }
 	local builtin = { type = { Orientation = { Vertical = "V", Horizontal = "H" } } }
@@ -1731,6 +1741,11 @@ local function fakeDialog()
 		RegisterWrapperRecipe = function(name, b, fn) F[name] = fn; return { recipe = name } end,
 		useState = function() return F.state end,
 		onStepTimer = function() end, enqueueJoin = function() end,
+		fireEvent = function(target, name, param)
+			if F.eventError then error(F.eventError) end
+			F.events[#F.events + 1] = { target = target, name = name, param = param }
+			F.calls[#F.calls + 1] = "event"
+		end,
 	}
 	_G.ug_require = function(name)
 		if name == "::/gui/main/builtin.lua" then return builtin end
@@ -1738,7 +1753,7 @@ local function fakeDialog()
 		error("no " .. name)
 	end
 	local w = F.windows
-	function w.removeAllWindows() end
+	function w.removeAllWindows() F.calls[#F.calls + 1] = "remove" end
 	function w.addSingletonWindow() w.added = w.added + 1 end
 	function w.moveSingletonWindowToFront() end
 	function w.removeWindow() end
@@ -1761,6 +1776,23 @@ local function fakeDialog()
 		end
 		walk(F.render())
 		return out
+	end
+	-- presses the drawn button whose text is key (its onClick, as a click)
+	function F.click(key)
+		local hit = nil
+		local function walk(n)
+			if type(n) ~= "table" then return end
+			if n._w == "Button" and n.content and n.content.text == key then hit = n end
+			for _, k in ipairs({ "children", "layout", "content" }) do
+				local c = n[k]
+				if type(c) == "table" then
+					if c._w then walk(c) else for _, x in ipairs(c) do walk(x) end end
+				end
+			end
+		end
+		walk(F.render())
+		if not hit then error("no button " .. key) end
+		hit.onClick()
 	end
 	function F.done()
 		_G.ug_require = nil
@@ -2119,6 +2151,358 @@ test("IWB_NO_ROAD: one stop has its own (singular) text", function()
 	local n = 0
 	for _ in js:gmatch('"IWB_NO_ROAD_ONE"') do n = n + 1 end
 	eq(n, 2, "in ja and en")
+end)
+
+------------------------------------------------------------------------
+-- 2026-12-08 test play: the stop tab (問 2 = A) and after "路線を作る" (問 1 = A)
+------------------------------------------------------------------------
+
+test("test_stop_section_shown_for_industry_stop", function()
+	local W = basic()
+	local b = pick.stopButton(120, fakeReader(W), false)
+	eq(b.shown, true)
+	eq(b.industry, 100)
+	eq(b.why, nil)
+	eq(pick.industryOfGroup(120, fakeReader(W)), 100)
+end)
+
+test("test_stop_section_hidden_for_town_stop", function()
+	local W, g = basic()
+	-- a street stop: its station belongs to no construction
+	local b = pick.stopButton(g, fakeReader(W), false)
+	eq(b.shown, false)
+	eq(b.why, "nocon")
+	eq(b.industry, nil)
+	-- a town's bus station: a construction with no industry in it
+	local g2, st2 = stop(W, 500, { 3 })
+	W.stationCon[st2] = 600
+	W.cons[600] = { stations = { st2 }, subs = { st2 } }
+	b = pick.stopButton(g2, fakeReader(W), false)
+	eq(b.shown, false)
+	eq(b.why, "noindustry")
+	eq(b.industry, nil)
+end)
+
+test("test_stop_section_only_the_industry_own_stop", function()
+	-- a second group of the industry's construction (a truck stop): the
+	-- dialog uses group 120, so the section shows in that tab only
+	local W = basic()
+	W.cons[101].stations = { 110, 111 }
+	W.cons[101].subs = { 100, 110, 111 }
+	W.stationGroup[111] = 121
+	W.stationCon[111] = 101
+	W.groups[121] = { stations = { 111 }, bus = false, terms = { { { passengers = false, modes = {} } } }, x = 0, y = 0, z = 0 }
+	local b = pick.stopButton(121, fakeReader(W), false)
+	eq(b.shown, false)
+	eq(b.why, "otherstop")
+	eq(pick.stopButton(120, fakeReader(W), false).shown, true)
+end)
+
+test("test_stop_section_follows_button_conditions", function()
+	local W = basic()
+	-- the map editor
+	eq(pick.stopButton(120, fakeReader(W), true).why, "editor")
+	W.editor = true
+	eq(pick.stopButton(120, fakeReader(W)).why, "editor", "asked of the reader when not given")
+	W.editor = nil
+	-- no workplaces: the industry known, not shown
+	W.pcs[100] = { type = 2, capacity = 0 }
+	local b = pick.stopButton(120, fakeReader(W), false)
+	eq(b.shown, false)
+	eq(b.why, "noworkplace")
+	eq(b.industry, 100)
+end)
+
+test("test_stop_section_not_shown_when_unread", function()
+	local W = basic()
+	local R = fakeReader(W)
+	-- nil, empty, userdata, a negative id
+	local ud = newproxy and newproxy() or io.stdout
+	for _, g in ipairs({ -1 }) do eq(pick.stopButton(g, R, false).why, "nogroup") end
+	eq(pick.stopButton(nil, R, false).why, "nogroup")
+	eq(pick.stopButton({}, R, false).why, "nogroup")
+	eq(pick.stopButton(ud, R, false).why, "nogroup")
+	eq(pick.stopButton(9999, R, false).why, "nogroup", "a group with no station read")
+	-- the reads raise or hand back what is not a list
+	local bad = fakeReader(W)
+	bad.groupStations = function() error("no group") end
+	eq(pick.stopButton(120, bad, false).shown, false)
+	bad = fakeReader(W)
+	bad.groupStations = function() return ud end
+	eq(pick.stopButton(120, bad, false).why, "nogroup")
+	bad = fakeReader(W)
+	bad.constructionOfStation = function() error("no con") end
+	eq(pick.stopButton(120, bad, false).why, "nocon")
+	bad = fakeReader(W)
+	bad.constructionOfStation = nil
+	eq(pick.stopButton(120, bad, false).why, "nocon", "the read missing")
+	bad = fakeReader(W)
+	bad.constructionSubs = function() return ud end
+	eq(pick.stopButton(120, bad, false).why, "noindustry")
+	bad = fakeReader(W)
+	bad.constructionSubs = function() return {} end
+	eq(pick.stopButton(120, bad, false).why, "noindustry", "no subconstruction")
+	bad = fakeReader(W)
+	bad.isIndustry = function() error("no comp") end
+	eq(pick.stopButton(120, bad, false).why, "noindustry")
+	-- a construction listed twice: looked at once
+	W.cons[101].stations = { 110, 110 }
+	W.groups[120].stations = { 110, 110 }
+	eq(pick.stopButton(120, fakeReader(W), false).industry, 100)
+end)
+
+test("test_ext_state_by_group", function()
+	local W, g = basic()
+	local ext, writes = loadExt(W)
+	local ctx = probeCtx()
+	local res, err = ext.commands.state.run({ group = 120 }, ctx)
+	eq(err, nil)
+	eq(res.stopSection.shown, true)
+	eq(res.stopSection.industry, 100)
+	eq(res.stopSection.group, 120)
+	eq(res.industry, 100)
+	eq(res.homeStop.group, g, "the industry's decisions as by industry")
+	-- a town stop: what the tab decided, no industry's decisions
+	res, err = ext.commands.state.run({ group = g }, ctx)
+	eq(err, nil)
+	eq(res.stopSection.shown, false)
+	eq(res.stopSection.why, "nocon")
+	eq(res.homeStop, nil)
+	eq(res.dialog.open, false)
+	-- by industry: no stopSection
+	res = ext.commands.state.run({ industry = 100 }, ctx)
+	eq(res.stopSection, nil)
+	-- both, or neither
+	local r2, e2 = ext.commands.state.run({ industry = 100, group = 120 }, ctx)
+	eq(r2, nil)
+	truthy(e2:find("one of them", 1, true))
+	r2, e2 = ext.commands.state.run({}, ctx)
+	eq(r2, nil)
+	truthy(e2:find("one of them", 1, true))
+	eq(#writes, 0, "nothing written")
+	eq(ctx.sent, 0)
+end)
+
+test("the stop card sits at StationGroupEowExtensionPoint, order 40, the industry tab's is gone", function()
+	local chunk = assert(loadfile(root .. "/content/gui/iwb_stop_card.res.lua"))
+	chunk()
+	local d = data()
+	eq(d.type, "react-plugin ::StationGroupEowExtensionPoint")
+	eq(d.data.order, 40)
+	truthy(d.data.order < 50, "above IPD's card (50)")
+	eq(d.data.filePath, "hummer_industry_worker_bus::/gui/iwb_stop_card.script@Plugin")
+	eq(d.data.condition, "hummer_industry_worker_bus::/gui/iwb_stop_card.script@condition")
+	eq(io.open(root .. "/content/gui/iwb_industry_card.res.lua"), nil, "no section in the industry tab")
+	local f = assert(io.open(root .. "/content/gui/iwb_stop_card.script.lua"))
+	local src = f:read("*a")
+	f:close()
+	truthy(src:find("station_group_eow.StationGroupEowExtensionPoint", 1, true))
+	-- the button opens the dialog for the industry found, not the group
+	truthy(src:find("entityId = entity, gameCtx", 1, true))
+	truthy(src:find("local entity = d.industry", 1, true))
+end)
+
+test("closesAfter: only a create with the line and every bus", function()
+	eq(session.closesAfter({ action = "create", line = 700, bought = 2, wanted = 2 }), true)
+	eq(session.closesAfter({ action = "create", line = 0, bought = 1, wanted = 1 }), true)
+	eq(session.closesAfter({ action = "create", line = 700, bought = 1, wanted = 2 }), false, "fewer buses")
+	eq(session.closesAfter({ action = "create", line = 700, bought = 0, wanted = 1, why = "nodepot" }), false)
+	eq(session.closesAfter({ action = "create", why = "linecreate", bought = 0, wanted = 1 }), false)
+	eq(session.closesAfter({ action = "create", bought = 1, wanted = 1 }), false, "no line")
+	eq(session.closesAfter({ action = "add", line = 700, bought = 1, wanted = 1 }), false)
+	eq(session.closesAfter({ action = "replace", line = 700, replaced = 1 }), false)
+	eq(session.closesAfter(nil), false)
+	eq(session.closesAfter({}), false)
+	eq(session.closesAfter(newproxy and newproxy() or io.stdout), false)
+end)
+
+-- the dialog on a fake builtin and react, the bridge's writes caught
+local function dialogWith(W, B)
+	local F = fakeDialog()
+	useWorld(F, W, B)
+	local bridge = require(P .. "bridge.lua")
+	F.rep = nil
+	F.savedEnv = bridge.env.setData
+	bridge.env.setData = function(key, value)
+		if key == require(P .. "proto.lua").REP_KEY then F.rep = value end
+		return true
+	end
+	local done = F.done
+	function F.done()
+		bridge.env.setData = F.savedEnv
+		done()
+	end
+	return F
+end
+
+test("test_create_closes_dialog_and_opens_line_window", function()
+	local W = basic()
+	local F = dialogWith(W)
+	local ok, err = pcall(function()
+		F.module.open(F.gameCtx, 100)
+		F.calls = {}
+		F.click("IWB_CREATE")
+		eq(session.current(), nil, "the dialog closed")
+		eq(session.count(), 0)
+		eq(#F.events, 1, "one event")
+		eq(F.events[1].target, nil)
+		eq(F.events[1].name, "selectEntity")
+		eq(F.events[1].param.entity, 700)
+		eq(F.events[1].param.stack, true, "the industry window stays")
+		eq(F.calls[1], "remove", "closed first")
+		eq(F.calls[#F.calls], "event", "then the line's window")
+		-- the read port: lastResult kept after the close
+		local r = session.lastResult()
+		eq(r.line, 700)
+		eq(r.bought, 1)
+		eq(r.industry, 100)
+		eq(r.closed, true)
+		eq(r.lineWindow.sent, true)
+		truthy(F.rep, "the bridge wrote")
+		eq(F.rep.dialog.open, false)
+		eq(F.rep.dialogs, 0)
+		eq(F.rep.lastResult.line, 700)
+		eq(F.rep.lastResult.lineWindow.sent, true)
+	end)
+	F.done()
+	if not ok then error(err, 0) end
+end)
+
+test("test_create_failure_keeps_dialog", function()
+	local cases = {
+		{ name = "linecreate", B = function(W) return fakeBuilder(W, { create = false }) end, why = "linecreate" },
+		{ name = "noterminal", B = function(W) return fakeBuilder(W, { terminals = false }) end, why = "noterminal" },
+		{ name = "refused", B = function(W) return fakeBuilder(W, { buys = { "refused" } }) end, why = "refused" },
+		{ name = "nodepot", B = function(W) W.depot = nil return fakeBuilder(W) end, why = "nodepot" },
+		{ name = "notime", B = function(W) return fakeBuilder(W, { buys = { "notime" } }) end, why = "notime" },
+		{ name = "fewer", count = 2, B = function(W) return fakeBuilder(W, { buys = { true, "refused" } }) end, why = "refused",
+			bought = 1 },
+	}
+	for _, c in ipairs(cases) do
+		local W = basic()
+		local F = dialogWith(W, c.B(W))
+		local ok, err = pcall(function()
+			F.module.open(F.gameCtx, 100)
+			if c.count then session.choose(session.current(), nil, c.count) end
+			F.click("IWB_CREATE")
+			local s = session.current()
+			truthy(s, c.name .. ": the dialog stays")
+			eq(#F.events, 0, c.name .. ": no window opened")
+			eq(s.lastResult.why, c.why, c.name)
+			truthy(s.result, c.name .. ": the reason shown")
+			eq(s.openLine, nil, c.name)
+			eq(session.lastResult().why, c.why, c.name)
+			if c.bought then eq(session.lastResult().bought, c.bought, c.name) end
+			eq(F.rep.dialog.open, true, c.name)
+		end)
+		F.done()
+		if not ok then error(err, 0) end
+	end
+end)
+
+test("test_add_and_replace_keep_dialog", function()
+	local W, g = basic()
+	line(W, 50, { g, 120 }, { { models = { 11 }, purchase = 5 } })
+	store.save(100, 50)
+	local F = dialogWith(W)
+	local ok, err = pcall(function()
+		F.module.open(F.gameCtx, 100)
+		eq(session.current().ev.mode, "existing")
+		F.click("IWB_ADD")
+		truthy(session.current(), "add keeps the dialog")
+		eq(session.lastResult().action, "add")
+		eq(#F.events, 0)
+	end)
+	F.done()
+	if not ok then error(err, 0) end
+end)
+
+test("test_last_result_readable_after_close", function()
+	-- an answer that comes after the player closed the dialog: no window
+	-- opened, the result still read
+	local W = basic()
+	local B = fakeBuilder(W, nil, true)
+	local F = dialogWith(W, B)
+	local ok, err = pcall(function()
+		F.module.open(F.gameCtx, 100)
+		F.click("IWB_CREATE")
+		F.module.close()
+		B.flush()
+		eq(#F.events, 0, "the player closed it: no line window")
+		eq(session.lastResult().line, 700)
+		eq(session.lastResult().closed, nil)
+		-- the snapshot (what the bridge writes) without a dialog
+		F.module.close()
+		eq(F.rep.lastResult.line, 700)
+		eq(F.rep.dialog.open, false)
+		-- a later dialog for another industry: the last result keeps its industry
+		eq(session.lastResult().industry, 100)
+	end)
+	F.done()
+	if not ok then error(err, 0) end
+end)
+
+test("test_line_window_event_refused_is_reported", function()
+	local W = basic()
+	local F = dialogWith(W)
+	local ok, err = pcall(function()
+		F.eventError = "no react here"
+		F.module.open(F.gameCtx, 100)
+		F.click("IWB_CREATE")
+		eq(session.current(), nil, "closed all the same")
+		local r = session.lastResult()
+		eq(r.lineWindow.sent, false)
+		truthy(tostring(r.lineWindow.why):find("no react here", 1, true))
+	end)
+	F.done()
+	if not ok then error(err, 0) end
+end)
+
+test("D-20261208-05: no 足す or 置く in the texts", function()
+	local f = assert(io.open(root .. "/strings.json"))
+	local js = f:read("*a")
+	f:close()
+	for _, w in ipairs({ "足す", "足し", "置く", "置い", "置き" }) do
+		eq(js:find(w, 1, true), nil, w .. " in strings.json")
+	end
+	truthy(js:find('"IWB_ADD": "バスを追加"', 1, true))
+	truthy(js:find('"IWB_ADD": "Add buses"', 1, true))
+end)
+
+test("game_read: the stop's construction, its subconstructions, an industry", function()
+	-- the engine's vector: a userdata with # and [i]
+	local vec = newproxy(true)
+	getmetatable(vec).__len = function() return 2 end
+	getmetatable(vec).__index = function(_, i) return ({ 100, 110 })[i] end
+	_G.api = {
+		type = { ComponentType = { CONSTRUCTION = 1, INDUSTRY = 2 } },
+		engine = {
+			getComponent = function(e, t)
+				if t == 1 and e == 101 then return { subconstructions = vec } end
+				if t == 2 and e == 100 then return {} end
+				return nil
+			end,
+			system = { streetConnectorSystem = { getConstructionEntityForStation = function(st)
+				if st == 110 then return 101 end
+				if st == 666 then error("no station") end
+				return -1
+			end } },
+		},
+	}
+	package.loaded[P .. "game_read.lua"] = nil
+	local read = require(P .. "game_read.lua")
+	eq(read.constructionOfStation(110), 101)
+	eq(read.constructionOfStation(5), nil, "-1: none")
+	eq(read.constructionOfStation(666), nil, "an error: none")
+	local subs = read.constructionSubs(101)
+	eq(#subs, 2)
+	eq(subs[1], 100)
+	eq(#read.constructionSubs(5), 0)
+	eq(read.isIndustry(100), true)
+	eq(read.isIndustry(110), false)
+	eq(read.isIndustry(nil), false)
+	_G.api = nil
+	package.loaded[P .. "game_read.lua"] = nil
 end)
 
 test("IWB-1: no ranged unpack call is left in the mod's Lua", function()

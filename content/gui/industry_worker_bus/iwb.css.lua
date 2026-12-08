@@ -1,4 +1,4 @@
--- Industry Worker Bus: the styles of the dialog and the industry window
+-- Industry Worker Bus: the styles of the dialog and the stop tab's
 -- section. Selectors as base's stylesheets write them (Widget!class); no
 -- "_" in a selector or a recipe name: TF3's CSS reads names as
 -- [%a%d%-]+ and a rule with "_" silently matches nothing (tf3_kb gui.md,

@@ -7,6 +7,8 @@ remote_probe（hummer_remote_probe）の拡張として、`content/remote_probe_
 ```
 python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus                                  # 命令の一覧
 python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus state '{"industry": 15769}' --read-only
+python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus state '{"group": 15782}' --read-only
+python3 tf3ctl.py --owner bhp window --entity 15770     # 産業の乗り場の station で、産業ウィンドウを停留所タブで開く（下の「停留所タブの開き方」）
 python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus open '{"industry": 15769}'
 python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus choose '{"count": 3}'
 python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus press '{"button": "create"}'
@@ -17,26 +19,43 @@ python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus press '{"button": "
 - remote_probe は拡張の命令を GUI スクリプトの Lua の状態で走らせる。ダイアログは react の Lua の状態にあり、そこからは届かない。
 - `state` は、ダイアログが開くときと同じ判定（`pick.lua`、純粋な Lua）を、その場でゲームを読んで回す（`game_read.lua`）。**ダイアログを開いていなくても、ゲームを変える命令を先に送らなくても読める**（D-20261130-15）。ユーザーのゲームでも `--read-only` で使える。
 - ダイアログだけが知っている値（`dialog`・`dialogs`・`view`・`lastResult`）は、ダイアログの側が GUI save data の `hummer_industry_worker_bus.e2e.rep` に書いたものを返す。ダイアログの側が書くのは、開く・選ぶ・押す・答えが返る・閉じる、のときだけ（毎フレームは書かない）。
-- `open`・`choose`・`press`・`close` は、依頼を `hummer_industry_worker_bus.e2e.req` に書き、ダイアログの側（`bridge.lua`）が 0.25 秒ごとに読んで、**ボタンと同じ関数**（`dialog.lua` → `session.lua`）で実行する。依頼を読むのは、通勤バスのセクションのある産業ウィンドウか、ダイアログが開いている間だけ。5 秒以内にだれも取らなければ、依頼を取り下げてエラーにする（先に `tf3ctl window` などで産業ウィンドウを開く）。
+- `open`・`choose`・`press`・`close` は、依頼を `hummer_industry_worker_bus.e2e.req` に書き、ダイアログの側（`bridge.lua`）が 0.25 秒ごとに読んで、**ボタンと同じ関数**（`dialog.lua` → `session.lua`）で実行する。依頼を読むのは、通勤バスのセクションが出ている停留所タブ（産業ウィンドウのタブ）か、ダイアログが開いている間だけ。産業ウィンドウが産業タブのままだと、セクションは描かれず依頼を読まない。5 秒以内にだれも取らなければ、依頼を取り下げてエラーにする（先に `tf3ctl window --entity <産業の乗り場の station>` で停留所タブを開く）。
 - ロードの直後、ダイアログの側が最初に依頼を読むまでは、セーブに残った前の `dialog` が返ることがある（最初の読みで `open: false` に書き直す）。その最初の読みで、セーブに報告が残っている依頼は済んだものとして扱い、もう一度は実行しない。
-- 答えを待っている間にダイアログを閉じて同じ産業で開き直しても、その産業のボタンは答えが返るまで `busy` のまま。結果は開き直したダイアログの `lastResult` に入る。
+- 答えを待っている間にダイアログを閉じて同じ産業で開き直しても、その産業のボタンは答えが返るまで `busy` のまま。結果は開き直したダイアログに出る。
+- `lastResult` は、最後に答えが返った押し（作る・追加・入れ替え）の結果で、ダイアログを閉じたあとも残る（`session.lua` のモジュールの変数。ゲームの Lua の状態が作り直されるまで）。どの産業のものかは `lastResult.industry` で見る。
+
+## セクションの場所と、停留所タブの開き方
+
+- セクション「通勤バス」は、産業ウィンドウの**停留所タブ**に出る（`content/gui/iwb_stop_card.res.lua`、`::StationGroupEowExtensionPoint`、order 40 = IPD の 50・AAT の 90 より上）。停留所タブの中身はバニラの駅ウィンドウと同じ StationGroupWindowContent で、町の停留所の駅ウィンドウにも同じ拡張点が出る。セクションは、その駅グループが産業の乗り場（`pick.industryStop` が返す駅グループ）のときだけ描く。判定は `pick.stopButton`（駅グループ → `STATION_GROUP.stations` → `getConstructionEntityForStation` → construction の subconstructions のうち INDUSTRY を持つもの → その産業の乗り場がこの駅グループか → `pick.button` の条件）。他社の停留所（`ownershipState` が `Foreign`）では condition で出さない。
+- 停留所タブを開くには、**産業の乗り場の station**（駅グループではない）の entity で `tf3ctl window --entity <station>` を送る【ソース、未計測】。読み筋: remote_probe の `window` は `react.fireEvent(nil, "selectEntity", {entity, stack = false})` を送る → `view_manager_util.wouldCreateView` は SUBCONSTRUCTION を持つ entity に `(産業, …, true, station)` を返す（view_manager_util.tl 262〜269。産業の construction からは INDUSTRY の subconstruction が選ばれる、同 160〜163）→ `replacedEntity = station` が `ConstructionWindow` の `initialSubconstruction` になり、そのタブで開く（make_entity_window.tl 415〜442・184〜198）。産業ウィンドウがもう開いているときは、`openEntityEntry` の `replacedEntity` でタブが替わる（make_entity_window.tl 217〜220）。station が SUBCONSTRUCTION を持つかは、ゲームで見ていない。
+- 駅グループの entity で `selectEntity` を送ると、`wouldCreateView` が駅グループの最初の station の construction を返し（view_manager_util.tl 199〜214）、産業ウィンドウが**産業タブ**で開く【ソース】。駅ウィンドウは開かないので、こちらは停留所タブの代わりにならない。
+- 開けなかったら、`state '{"group": G}'` の `stopSection` で判定だけを読み、絵はユーザーの手動ゲーム内確認に回す（タブはクリックが要り、tf3ctl はクリックを送らない）。
+
+## 「路線を作る」のあと
+
+- 路線ができて、頼んだ台数を全部買えたとき（`lastResult` の `action` が `create`・`why` が無し・`line` がある・`bought` = `wanted`）だけ、ダイアログを閉じ（`close()`、印も消える）、続けて作った路線の路線ウィンドウを `react.fireEvent(nil, "selectEntity", {entity = line, stack = true})` で開く（バニラの路線管理の「路線ウィンドウを開く」と同じ、manager_window.tl 2270〜2281）。`stack = true` なので産業ウィンドウは残る。
+- 失敗（`nodepot`・`refused`・`notime`・`noterminal`・`linecreate`）と、買えた台数が足りないときは、ダイアログを残して理由を出す（今までどおり）。
+- これはコマンドの答えの callback の中で走る。そこから送った `selectEntity` で路線ウィンドウが開くかは記録が無い【推測】ので、e2e で見る: `lastResult.closed`（閉じたら true）、`lastResult.lineWindow`（`sent`: fireEvent がエラーなく返ったか・`line`・`why`: エラーの文）。`sent: true` でも開いたとは限らない。開いたかは frame で見る。
+- 押す前にダイアログを閉じていたとき（答えが閉じたあとに返った）は、閉じも開きもしない（`lastResult.closed` は無し）。
 
 ## 命令の一覧
 
 | 命令 | 引数 | 札 | すること |
 |---|---|---|---|
-| `state` | `industry`（必須） | reads | 産業のダイアログが決めること（下の欄）。ダイアログは要らない |
+| `state` | `industry` か `group` のどちらか | reads | 産業のダイアログが決めること（下の欄）。`group` なら、その駅グループの停留所タブの判定（`stopSection`）も。ダイアログは要らない |
 | `saved` | なし | reads | セーブの記録（産業 → この MOD が作った路線）。`lines` の鍵は産業の id の文字列 |
 | `errors` | なし | reads | ダイアログの側が捕まえたエラー（新しい 10 件） |
 | `result` | `seq`（必須） | reads | 前の命令の報告を seq で読む（答えが `queued` だったとき） |
-| `open` | `industry`（必須） | changes | セクションのボタンと同じ。開いているダイアログは閉じて開き直す |
+| `open` | `industry`（必須） | changes | セクションのボタンと同じ。開いているダイアログは閉じて開き直す（停留所タブを開いておく） |
 | `choose` | `model`・`count`（1〜4）のどちらか・両方 | changes | ComboBox と Segmented Control。`model` は `busChoice.list` にある model id |
 | `press` | `button`: `create`・`add`・`replace` | changes | ボタンを押す。`replace` は確認のダイアログを出し、その「入れ替える」まで押す（確認のダイアログはそこで閉じる。答えの `confirm` に確認の本文・台数・型）。押せないとき `sent: false` と `why`。`create`・`add` は送ったところで `sent: true` を返し、結果は `state` の `lastResult` で見る |
 | `close` | なし | changes | ダイアログの × と同じ |
 
 ## state の欄
 
-- `button`: `shown`、`why`（`editor`・`nobus`・`noworkplace`）。`noworkplace` は PERSON_CAPACITY が無いか capacity 0（バニラの `addWorkplaces` と同じ）。ウィンドウのセクションは、ほかに他社の産業（`ownershipState` が `Foreign`）でも出さない。地図エディタは `api.gui.game.isMapEditor()` で見分ける（`state` もセクションの join も。`why` は `editor`）。
+- 引数は `industry` か `group`（駅グループ）のどちらか 1 つ。両方・どちらも無しはエラー。
+- `stopSection`（`group` で聞いたときだけ）: `group`・`shown`（その駅グループの停留所タブにセクションが出るか。セクションの join と同じ `pick.stopButton`）・`why`（`editor`・`nogroup` = 駅グループの station が読めない・`nocon` = どの station も construction に属さない（町の道路の停留所）・`noindustry` = construction に産業が無い（町のバスの駅）・`otherstop` = 産業はあるが、その産業の乗り場は別の駅グループ・ほかは `button.why` と同じ）・`industry`（見つかった産業）。産業が見つからなければ、ほかの欄は `dialog`・`dialogs`・`lastResult` だけを返す。見つかれば、その産業を `industry` で聞いたときと同じ欄も返す。`ownershipState` は condition で見るので、ここには出ない。
+- `button`: `shown`、`why`（`editor`・`nobus`・`noworkplace`）。`noworkplace` は PERSON_CAPACITY が無いか capacity 0（バニラの `addWorkplaces` と同じ）。地図エディタは `api.gui.game.isMapEditor()` で見分ける（`state` もセクションの join も。`why` は `editor`）。
 - `industryStop`: `group`（駅グループ）、`terminals[]`（`station`・`terminal` は 0 起点、`passengers`、`modes` = TransportMode の値）。
 - `mode`: `new`（路線が無い）・`existing`（4.4 の路線がある）・`nostop`（住人のいるバス停が無い）。`button.shown` が false なら無い。
 - `homeStop`: `group`・`name`・`residents`・`dist`（産業からの直線、m）・`path`（`ok`・`unknown`。路線があるときは `line`）・`pos`（`x`・`y`・`z`）・`fromLine`（路線の停留所を出したとき true）・`arrives`（`there`・`back`。経路の最後の edge の端に、行き先の node があったか: `true`＝あった、`false`＝端は読めたが無かった、無し＝読めない（edge の端の node が 1 つも読めないときも）・経路が無い。`there`・`back` が両方とも無しなら `arrives` そのものが無い。`false` も今は `unknown` 扱い）。
@@ -48,7 +67,7 @@ python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus press '{"button": "
 - `errors[]`: 読めなかったもの（`LandUseType.RESIDENTIAL not read`・`residents not read`・`the industry's position not read`・`age of vehicle … not read` など）。
 - `ms`: 判定にかかった時間（`api.type.Clock` を 1 つ作り、その読みの差）。100 ms を超えたら `[IWB]` の行を 1 回ログに出す。
 - `saved`: その産業の記録の路線（いまも路線のときだけ）。
-- ダイアログの側から: `dialog`（`open`・`industry`・`mode`・`model`・`count`・`busy`・`confirm`（`text`・`n`・`model`）・`stopGroup`・`stopName`・`residents`・`dist`・`busStep`・`line`・`notes[]`・`result`（結果の行のキー））、`dialogs`（開いている数、0 か 1）、`view`（`camera`: `sent`・`read`・`error`、`mark`: `how`（`zone` = setZoneCircle の円、`points` = debug.draw の点の輪。`dialog.lua` の `MARK.how` で切り替える。初めは `zone`）・`drawn`・`center`（x・y）・`radius`（円・輪の半径 m）・`key`（zone のとき。`hummer_iwb_mark`）・`layer`・`points`（points のとき。層と描いた点の数）・`why`、`cameraNow`: いま読んだカメラの x・y）、`lastResult`（`action`・`line`・`bought`・`wanted`・`replaced`・`refused`・`why`・`error`・`vehicles[]`・`model`）。
+- ダイアログの側から: `dialog`（`open`・`industry`・`mode`・`model`・`count`・`busy`・`confirm`（`text`・`n`・`model`）・`stopGroup`・`stopName`・`residents`・`dist`・`busStep`・`line`・`notes[]`・`result`（結果の行のキー））、`dialogs`（開いている数、0 か 1）、`view`（`camera`: `sent`・`read`・`error`、`mark`: `how`（`zone` = setZoneCircle の円、`points` = debug.draw の点の輪。`dialog.lua` の `MARK.how` で切り替える。初めは `zone`）・`drawn`・`center`（x・y）・`radius`（円・輪の半径 m）・`key`（zone のとき。`hummer_iwb_mark`）・`layer`・`points`（points のとき。層と描いた点の数）・`why`、`cameraNow`: いま読んだカメラの x・y）、`lastResult`（`action`・`industry`・`line`・`bought`・`wanted`・`replaced`・`refused`・`why`・`error`・`vehicles[]`・`model`、作ったあとに閉じたとき `closed`・`lineWindow`（`sent`・`line`・`why`）。ダイアログを閉じたあとも残る）。
 
 ## 最初に読むもの（仕様 14 章。ゲームが要る）
 
@@ -60,3 +79,5 @@ python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus press '{"button": "
 4. S1（印）: `open` のあと `state` の `view.mark`（`how`・`drawn`・`key`・`center`・`radius`・`why`）を読み、4 秒待って frame を 2 回撮り、2 枚目の画面の中央に、停留所を囲む半透明の青い円（`how` が `zone`。`api.gui.mission.setZoneCircle`、半径はカメラの距離の 4 %、25〜200 m）が見えるか。ダイアログは画面の中央でなく、産業ウィンドウのすぐ左（右端から 495 UI px 空けて、縦は中央）に出て、印に重ならないか。`close` のあとの frame で円が消えるか（`removeZone`）。保存して読み直したあと、円が残らないか。円が見えなければ、`dialog.lua` の `MARK.how` を `points`（`mark.lua` の点の輪、層 1）に替えて同じことを見る。
 5. 作成のあと、バスを買えなかったとき（車庫の無い地図で `press create`）: `state` の `mode` が `existing`、`existingLine.saved` が true、`buttons.create.shown` が false（同じ産業で 2 本目を作れない）。作った直後の路線が `getLinesForStationGroup` にまだ出ていなくても、記録の路線の停車に産業の乗り場があれば `existing` になる作り。
 6. 重さ: 町と停留所の多い大きな地図で `state` の `ms` を読む（候補の住人の数え方と経路探索 最大 10 × 2 回の分）。10 個の上限（`pick.MAX_PATH_CHECKS`）は、この値を見て決める。
+7. 停留所タブ（2026-12-08 のテストプレイの問 2 = A）: `window --entity <産業の乗り場の station>` のあと frame を撮り、産業ウィンドウが停留所タブで開き、タブの中の通知の下・待合室とターミナルの一覧の上（IPD・AAT のカードより上）に「通勤バス」のセクションとボタンが出るか。産業タブにはセクションが無いか（`window --entity <産業>` の frame）。町の停留所の駅ウィンドウ（`window --entity <町の停留所の station>`）に出ないか。読む値: `state '{"group": <産業の駅グループ>}'` の `stopSection.shown` が true・`industry` が産業、`state '{"group": <町の停留所の駅グループ>}'` の `stopSection.shown` が false。
+8. 作成のあと（問 1 = A）: 車庫のある地図で `open` → `press create`（台数 1）→ 2 秒おいて `state` の `dialog.open` が false・`dialogs` が 0・`lastResult` の `line`・`bought` = `wanted`・`closed` が true・`lineWindow.sent`。frame で、IWB のダイアログが消え、作った路線の路線ウィンドウが開き、産業ウィンドウも残っているか。路線ウィンドウが出なければ、callback の中からの `selectEntity` が効いていない（次の手は join に回してから送る形）。車庫の無い地図（または台数 4 で一部が断られる）では、ダイアログが残り、理由の行が出て、路線ウィンドウは開かないか。
