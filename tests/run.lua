@@ -2812,32 +2812,41 @@ end)
 
 test("layout.report: fractions times the viewport, the ComboBox inside or over", function()
 	local layout = require(P .. "layout.lua")
-	-- fractions (getPosition's unit in other mods' reads): times 5120 x 2160
-	local r = layout.report({ viewport = { w = 5120, h = 2160 },
-		content = { x0 = 0.5, y0 = 0.25, x1 = 0.75, y1 = 0.5 }, bus = { x0 = 0.55, y0 = 0.3, x1 = 0.7, y1 = 0.32 },
+	-- fractions (getPosition's unit in other mods' reads): times 4096 x 2048
+	-- (fractions exact in binary). The window from 2048 to 4318 with its
+	-- right margin (990 at UI scale 2), the content 16 right of its left
+	local r = layout.report({ viewport = { w = 4096, h = 2048 },
+		window = { x0 = 0.5, y0 = 0.25, x1 = 4318 / 4096, y1 = 0.5 },
+		content = { x0 = 2064 / 4096, y0 = 0.26, x1 = 0.75, y1 = 0.49 }, bus = { x0 = 0.55, y0 = 0.3, x1 = 0.7, y1 = 0.32 },
 		windowSizeRaw = { x = 0.25, y = 0.25 }, title = "Worker bus", industryLine = "Industry: X" })
 	eq(r.unit, "fraction")
-	eq(r.content.x0, 2560)
-	eq(r.content.w, 1280)
-	eq(r.content.h, 540)
+	eq(r.content.x0, 2064)
+	eq(r.window.x0, 2048)
+	eq(r.window.w, 2270)
+	eq(r.window.h, 512)
+	eq(r.scale, 2, "16 screen px of padding over 8 UI px")
+	eq(r.visible.x0, 2048)
+	eq(r.visible.x1, 3328, "the window's right edge less its margin x 2")
+	eq(r.visible.w, 1280)
 	eq(r.windowSizeRaw.x, 0.25, "byId.getSize handed on as the game gave it (unit not known, IWB-2)")
-	eq(r.insideOf, "content")
-	eq(r.bus.x1, 0.7 * 5120)
+	eq(r.insideOf, "visible")
+	eq(r.bus.x1, 0.7 * 4096)
 	eq(r.busInside, true)
 	eq(r.busOver, 0)
 	eq(r.title, "Worker bus")
 	eq(r.industryLine, "Industry: X")
-	eq(#r.missing, 1)
-	eq(r.missing[1], "window", "no window given")
-	-- px as they are; the ComboBox 80 px past the right edge
-	r = layout.report({ viewport = { w = 5120, h = 2160 }, content = { x0 = 2000, y0 = 600, x1 = 2880, y1 = 1200 },
-		bus = { x0 = 2300, y0 = 700, x1 = 2960, y1 = 760 } })
+	eq(#r.missing, 0)
+	-- px as they are; the ComboBox 80 px past the inside of the right edge
+	-- (window 3870 - 990 margin - 16 padding = 2864)
+	r = layout.report({ viewport = { w = 5120, h = 2160 }, window = { x0 = 2000, y0 = 584, x1 = 3870, y1 = 1216 },
+		content = { x0 = 2016, y0 = 600, x1 = 2864, y1 = 1200 }, bus = { x0 = 2300, y0 = 700, x1 = 2944, y1 = 760 } })
 	eq(r.unit, "px")
-	eq(r.content.w, 880)
+	eq(r.content.w, 848)
 	eq(r.busOver, 80)
 	eq(r.busInside, false)
 	-- within SLACK_PX still inside (the rounding of fractions)
-	r = layout.report({ content = { x0 = 2000, y0 = 600, x1 = 2880, y1 = 1200 }, bus = { x0 = 2300, y0 = 700, x1 = 2880.5, y1 = 760 } })
+	r = layout.report({ window = { x0 = 2000, y0 = 584, x1 = 3870, y1 = 1216 },
+		content = { x0 = 2016, y0 = 600, x1 = 2864, y1 = 1200 }, bus = { x0 = 2300, y0 = 700, x1 = 2864.5, y1 = 760 } })
 	eq(r.busInside, true)
 	eq(r.busOver, 0.5)
 	-- missing parts: no verdict, said which
@@ -2884,6 +2893,9 @@ test("the read port's layout: measured on the bridge's poll, written only when i
 				return { x = gx == 0 and x0 or x1, y = gy == 0 and y0 or y1 }
 			end }
 		end
+		-- the dialog drawn 1984..2896 (scale 2: its inside ends at 2880),
+		-- the window's rect 990 past it (the right margin)
+		F.node[F.winRef] = node(1984, 584, 2896 + 990, 1216)
 		F.node[F.contentRef] = node(2000, 600, 2880, 1200)
 		F.node[F.busRef] = node(2300, 700, 2960, 760)
 		local writes = 0
@@ -2899,17 +2911,21 @@ test("the read port's layout: measured on the bridge's poll, written only when i
 		eq(L.busInside, false)
 		eq(L.busOver, 80)
 		eq(L.windowSizeRaw.x, 0.12, "byId.getSize raw")
-		eq(L.insideOf, "content")
+		eq(L.insideOf, "visible")
+		eq(L.scale, 2)
+		eq(L.visible.w, 912)
 		eq(L.title, "IWB_TITLE")
 		bridge.poll(F.gameCtx)
 		bridge.poll(F.gameCtx)
 		eq(writes, 1, "nothing changed: no write")
-		-- the content widened: written again
+		-- the dialog widened to the left (it grows that way): written again
+		F.node[F.winRef] = node(1904, 584, 2976 + 990, 1216)
 		F.node[F.contentRef] = node(1920, 600, 2960, 1200)
 		bridge.poll(F.gameCtx)
 		eq(writes, 2)
 		eq(F.rep.layout.busInside, true)
 		eq(F.rep.layout.content.w, 1040)
+		eq(F.rep.layout.visible.w, 1072)
 		-- a node that errors: no error out of the poll, the part missing
 		F.node[F.busRef] = { getPosition = function() error("expired") end }
 		bridge.poll(F.gameCtx)
@@ -3055,21 +3071,26 @@ test("IWB-2: a rect with no area is missing (and zero), never in the verdict", f
 	eq(select(2, layout.rect({ x0 = 9, y0 = 1, x1 = 5, y1 = 9 })), "zero")
 	eq(select(2, layout.rect({ x0 = 1, y0 = 9, x1 = 5, y1 = 9 })), "zero")
 	eq(select(2, layout.rect(nil)), "unread")
-	-- the content when the window is 0: judged against it, said so
+	-- the content when the window is 0: no scale, no visible dialog, no
+	-- verdict (the content is no measure of the dialog's inside, IWB-2)
 	r = layout.report({ viewport = { w = 5120, h = 2160 }, window = { x0 = 0, y0 = 0, x1 = 0, y1 = 0 },
 		content = { x0 = 2000, y0 = 600, x1 = 2860, y1 = 1100 }, bus = { x0 = 2300, y0 = 700, x1 = 2900, y1 = 760 } })
-	eq(r.insideOf, "content")
-	eq(r.busInside, false)
-	eq(r.busOver, 40)
-	-- review: the window's rect may hold its right margin (495 UI px, 990
-	-- screen px): a ComboBox past the content stays past, however wide the
-	-- window reads
-	r = layout.report({ window = { x0 = 1980, y0 = 560, x1 = 2860 + 990, y1 = 1120 },
+	eq(r.insideOf, nil)
+	eq(r.busInside, nil)
+	eq(r.busOver, nil)
+	eq(r.scale, nil)
+	eq(r.visible, nil)
+	truthy(contains(r.missing, "scale"), "the scale named missing")
+	-- the window's rect holds its right margin (495 UI px, 990 screen px):
+	-- the verdict against the window less it, a ComboBox past the inside
+	-- stays past however wide the window reads
+	r = layout.report({ window = { x0 = 1984, y0 = 584, x1 = 2876 + 990, y1 = 1116 },
 		content = { x0 = 2000, y0 = 600, x1 = 2860, y1 = 1100 }, bus = { x0 = 2300, y0 = 700, x1 = 2900, y1 = 760 } })
-	eq(r.insideOf, "content", "the window is reported, never the verdict")
+	eq(r.insideOf, "visible")
 	eq(r.busInside, false)
 	eq(r.busOver, 40)
-	eq(r.window.w, 1870)
+	eq(r.window.w, 1882)
+	eq(r.visible.x1, 2876)
 	eq(#r.zero, 0)
 	-- the window read but no content: no verdict
 	r = layout.report({ window = { x0 = 1980, y0 = 560, x1 = 3850, y1 = 1120 },
@@ -3147,23 +3168,23 @@ test("IWB-2: the game's 0 window on the poll: missing; the verdict against the c
 		eq(L.busInside, nil, "no false from a 0 window")
 		eq(L.busOver, nil)
 		eq(L.windowSizeRaw.x, 0.365)
-		-- the content read: the verdict against it
+		-- the content read, the window still 0: no scale, still no verdict
 		F.node[F.contentRef] = node(2000, 600, 2960, 1100)
 		bridge.poll(F.gameCtx)
 		L = F.rep.layout
-		eq(L.insideOf, "content")
-		eq(L.busInside, true)
+		eq(L.insideOf, nil)
+		eq(L.busInside, nil)
 		eq(L.content.w, 960)
 		-- the window read with its right margin (990 screen px past the
-		-- drawn edge): reported, the verdict still against the content
-		F.node[F.winRef] = node(1980, 560, 2960 + 990, 1120)
+		-- drawn edge): the verdict against the drawn edge less the padding
+		F.node[F.winRef] = node(1984, 584, 2976 + 990, 1116)
 		F.node[F.busRef] = node(2300, 700, 2980, 760)
 		bridge.poll(F.gameCtx)
 		L = F.rep.layout
-		eq(L.insideOf, "content")
-		eq(L.busInside, false, "past the content, though inside the window's rect")
+		eq(L.insideOf, "visible")
+		eq(L.busInside, false, "past the drawn inside, though inside the window's rect")
 		eq(L.busOver, 20)
-		eq(L.window.w, 1970)
+		eq(L.window.w, 1982)
 		eq(#L.zero, 0)
 		-- getPosition giving userdata-like values without x: no error, missing
 		F.node[F.winRef] = { getPosition = function() return newproxy and newproxy() or io.stdout end }
@@ -3177,6 +3198,131 @@ test("IWB-2: the game's 0 window on the poll: missing; the verdict against the c
 	end)
 	F.done()
 	if not ok then error(err, 0) end
+end)
+
+------------------------------------------------------------------------
+-- IWB-2, E-20261209-iwb-layout [計測]: the content is as wide as its
+-- widest child, not as the dialog (SMALL font: content.x1 = bus.x1, so a
+-- verdict against it was always "inside"); judged against the window's rect
+-- less its right margin instead
+------------------------------------------------------------------------
+
+-- the four cases' reads (screen px, 5120 x 2160, UI scale 2), handed to
+-- layout.report as the game gave them: fractions of the viewport
+local IWB_LAYOUT_CASES = {
+	{ name = "ja SMALL", win = { 3250, 5120, 480 }, content = { 3266, 4046, 352 }, bus = { { 3446, 4046 }, { 3446, 4046 } }, drawn = 876 },
+	{ name = "ja LARGE", win = { 3090, 5120, 562 }, content = { 3106, 4114, 421 }, bus = { { 3286, 3987 }, { 3286, 3886 } }, drawn = 1037 },
+	{ name = "en LARGE", win = { 3185, 5120, 523 }, content = { 3201, 4114, 391 }, bus = { { 3381, 4043 }, { 3381, 3981 } }, drawn = 941 },
+	{ name = "en SMALL", win = { 3250, 5120, 446 }, content = { 3266, 4046, 326 }, bus = { { 3446, 4046 }, { 3446, 4046 } }, drawn = 876 },
+}
+local function iwbLayoutRaw(c, busX0, busX1)
+	local VW, VH = 5120, 2160
+	local y0 = 1080 - c.win[3] / 2
+	local wy1 = y0 + c.win[3]
+	local cy1 = wy1 - 16
+	local function fr(x0, ya, x1, yb) return { x0 = x0 / VW, y0 = ya / VH, x1 = x1 / VW, y1 = yb / VH } end
+	return { viewport = { w = VW, h = VH },
+		window = fr(c.win[1], y0, c.win[2], wy1),
+		content = fr(c.content[1], cy1 - c.content[3], c.content[2], cy1),
+		bus = fr(busX0, cy1 - 60, busX1, cy1 - 20) }
+end
+local function near(a, b, tol) return type(a) == "number" and math.abs(a - b) <= (tol or 1e-6) end
+
+test("IWB-2: E-20261209-iwb-layout's four cases (8 reads): all inside, judged against the drawn dialog", function()
+	local layout = require(P .. "layout.lua")
+	for _, c in ipairs(IWB_LAYOUT_CASES) do
+		for i, b in ipairs(c.bus) do
+			local r = layout.report(iwbLayoutRaw(c, b[1], b[2]))
+			local what = c.name .. " bus " .. i
+			eq(r.unit, "fraction", what)
+			truthy(near(r.scale, 2), what .. ": UI scale 2 from the padding, got " .. tostring(r.scale))
+			eq(r.insideOf, "visible", what)
+			truthy(near(r.visible.x0, c.win[1], 1e-6), what .. ": the drawn left is the window's")
+			truthy(near(r.visible.x1, 4130, 1e-6), what .. ": the drawn right, 5120 - 990 (measured 4128 on the frame)")
+			-- the drawn width as the frame read it, within the frame's +-3 px
+			-- at each edge
+			truthy(math.abs(r.visible.w - c.drawn) <= 6, what .. ": drawn width " .. r.visible.w .. " vs frame " .. c.drawn)
+			eq(r.busInside, true, what)
+			eq(r.busOver, 0, what)
+			eq(#r.missing, 0, what)
+			truthy(near(r.content.x1, c.content[2], 1e-6), what .. ": the content kept as a record")
+		end
+	end
+end)
+
+test("IWB-2: a ComboBox run past the drawn dialog is over, though the content follows it (SMALL)", function()
+	local layout = require(P .. "layout.lua")
+	local c = IWB_LAYOUT_CASES[1]
+	-- the inside's right edge: 4130 - 16 = 4114. Just inside, then past by
+	-- 2 and by 86 with the content grown along (its widest child the bus)
+	local r = layout.report(iwbLayoutRaw(c, 3446, 4114))
+	eq(r.busInside, true, "at the inside's edge")
+	local wide = { name = c.name, win = c.win, content = { c.content[1], 4116, c.content[3] } }
+	r = layout.report(iwbLayoutRaw(wide, 3446, 4116))
+	eq(r.busInside, false, "2 px past the inside")
+	truthy(near(r.busOver, 2, 1e-6), "busOver " .. tostring(r.busOver))
+	wide.content[2] = 4200
+	r = layout.report(iwbLayoutRaw(wide, 3446, 4200))
+	eq(r.busInside, false, "past the drawn dialog, the content as wide as the bus")
+	truthy(near(r.busOver, 86, 1e-6))
+	truthy(near(r.content.x1, r.bus.x1, 1e-6), "the content no help: it ends where the bus does")
+	-- the frame's right edge (4128) is past the inside too
+	r = layout.report(iwbLayoutRaw(wide, 3446, 4128))
+	eq(r.busInside, false)
+end)
+
+test("IWB-2: the margin and padding are the stylesheet's (sizes.lua, one place); an odd scale gives no verdict", function()
+	local layout = require(P .. "layout.lua")
+	local sizes = require(P .. "sizes.lua")
+	local rules = cssRules()
+	local w = rules["Window!iwb-window"]
+	for i = 1, 4 do eq(w.margin[i], sizes.MARGIN[i], "margin " .. i) end
+	eq(w.margin[2], 495)
+	local pad = rules["Window!iwb-window Window::Content"].padding
+	for i = 1, 4 do eq(pad[i], sizes.PAD) end
+	eq(w.minSize[1], sizes.WIN_MIN)
+	eq(w.maxSize[1], sizes.WIN_MAX)
+	-- the numbers are written once: neither the stylesheet nor layout.lua
+	-- holds 495, 8 or 440 of the dialog
+	for _, f in ipairs({ "iwb.css.lua", "layout.lua" }) do
+		local h = assert(io.open(root .. "/content/gui/industry_worker_bus/" .. f))
+		local code = h:read("*a"):gsub("%-%-[^\n]*", "")
+		h:close()
+		for _, n in ipairs({ "495", "440", "600", "450" }) do
+			truthy(not code:find("%f[%d]" .. n .. "%f[%D]"), f .. " holds " .. n)
+		end
+	end
+	-- UI scale 1 and 1.5: the same dialog, the same verdict
+	for _, k in ipairs({ 1, 1.5 }) do
+		local x0, inner = 1000, 1000 + 440 * k - 8 * k
+		local win = { x0 = x0, y0 = 100, x1 = x0 + 440 * k + 495 * k, y1 = 400 }
+		local content = { x0 = x0 + 8 * k, y0 = 110, x1 = x0 + 400 * k, y1 = 390 }
+		local r = layout.report({ window = win, content = content, bus = { x0 = 1100, y0 = 200, x1 = inner, y1 = 230 } })
+		eq(r.scale, k)
+		eq(r.busInside, true, "scale " .. k)
+		r = layout.report({ window = win, content = content, bus = { x0 = 1100, y0 = 200, x1 = inner + 2, y1 = 230 } })
+		eq(r.busInside, false, "scale " .. k)
+	end
+	-- the content not right of the window, or far right: no scale, no verdict
+	for _, dx in ipairs({ 0, -5, 200 }) do
+		local r = layout.report({ window = { x0 = 2000, y0 = 100, x1 = 3870, y1 = 400 },
+			content = { x0 = 2000 + dx, y0 = 110, x1 = 2800, y1 = 390 }, bus = { x0 = 2100, y0 = 200, x1 = 2200, y1 = 230 } })
+		eq(r.scale, nil, "dx " .. dx)
+		eq(r.busInside, nil, "dx " .. dx)
+		truthy(contains(r.missing, "scale"))
+	end
+	-- a window narrower than its margins: no visible dialog, no verdict
+	local r = layout.report({ window = { x0 = 2000, y0 = 100, x1 = 2900, y1 = 400 },
+		content = { x0 = 2016, y0 = 110, x1 = 2800, y1 = 390 }, bus = { x0 = 2100, y0 = 200, x1 = 2200, y1 = 230 } })
+	eq(r.visible, nil)
+	eq(r.busInside, nil)
+	-- same: the visible width and the scale count
+	local a = layout.report({ window = { x0 = 2000, y0 = 100, x1 = 3870, y1 = 400 },
+		content = { x0 = 2016, y0 = 110, x1 = 2800, y1 = 390 } })
+	local b = layout.report({ window = { x0 = 2000, y0 = 100, x1 = 3870, y1 = 400 },
+		content = { x0 = 2016, y0 = 110, x1 = 2800, y1 = 390 } })
+	eq(layout.same(a, b), true)
+	eq(a.visible.w, 880)
 end)
 
 test("the replace confirmation's title is the dialog's title (no industry)", function()

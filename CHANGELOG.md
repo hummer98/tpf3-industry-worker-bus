@@ -46,5 +46,6 @@ All notable changes to Industry Worker Bus are recorded here. The format follows
   is "Worker bus" only; the industry's name is the first line of the dialog,
   where a long one is not cut. The remote probe's `state` gives the dialog's
   measured sizes (`layout`): whether the bus list stays inside is judged
-  against the dialog's content, and a size that cannot be read is listed as
-  missing with no answer.
+  against the dialog as drawn (the window's measured rectangle less its
+  margins, at the UI scale read from its padding), and a size that cannot
+  be read is listed as missing with no answer.

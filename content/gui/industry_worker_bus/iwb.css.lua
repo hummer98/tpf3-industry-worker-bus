@@ -37,20 +37,18 @@ function data()
 	-- 30: entity_window_sizes.lua WindowFullWidth, WindowMargins;
 	-- entity_window.css.lua) with 15 between. So it grows to the left only.
 	-- On a screen under about 1900 UI px wide it reaches the middle again.
-	local ENTITY_W, ENTITY_MARGIN, GAP = 450, 30, 15
-	local WIN_MIN, WIN_MAX, PAD, LABEL, ROW_GAP = 440, 600, 8, 90, 10
-	-- the ComboBox at most what the widest dialog has beside the label (its
-	-- padding, the label, a gap for the row's spacing): a name longer than
-	-- that is cut inside the ComboBox, not run past the dialog
-	local BUS_MAX = WIN_MAX - 2 * PAD - LABEL - ROW_GAP
-	add("Window!iwb-window", { minSize = { WIN_MIN, -1 }, maxSize = { WIN_MAX, -1 }, anchorPoint = { 1, 0.5 },
-		margin = { 0, ENTITY_MARGIN + ENTITY_W + GAP, 0, 0 } })
-	add("Window!iwb-window Window::Content", { padding = { PAD, PAD, PAD, PAD } })
+	-- The numbers are sizes.lua's (layout.lua reads the drawn dialog with
+	-- the same ones): a require of the mod's own file from a stylesheet, as
+	-- BHP's bhp.css.lua does for its window's sizes.
+	local Z = require "hummer_industry_worker_bus::/gui/industry_worker_bus/sizes.lua"
+	add("Window!iwb-window", { minSize = { Z.WIN_MIN, -1 }, maxSize = { Z.WIN_MAX, -1 }, anchorPoint = { 1, 0.5 },
+		margin = { Z.MARGIN[1], Z.MARGIN[2], Z.MARGIN[3], Z.MARGIN[4] } })
+	add("Window!iwb-window Window::Content", { padding = { Z.PAD, Z.PAD, Z.PAD, Z.PAD } })
 	add("TextView!iwb-text", { textAutoWrap = true })
 	add("R::Component!iwb-row", { margin = { 4, 0, 4, 0 } })
 	add("R::Component!iwb-row Button", { margin = { 0, 4, 0, 0 } })
-	add("TextView!iwb-label", { minSize = { LABEL, -1 } })
-	add("ComboBox!iwb-bus", { minSize = { 300, -1 }, maxSize = { BUS_MAX, -1 } })
+	add("TextView!iwb-label", { minSize = { Z.LABEL, -1 } })
+	add("ComboBox!iwb-bus", { minSize = { Z.BUS_MIN, -1 }, maxSize = { Z.BUS_MAX, -1 } })
 	-- the notes and results (text.lua CLASS)
 	add("TextView!iwb-warn", { color = WARNING, textAutoWrap = true })
 	add("TextView!iwb-grey", { color = C.NeutralLight, textAutoWrap = true })
