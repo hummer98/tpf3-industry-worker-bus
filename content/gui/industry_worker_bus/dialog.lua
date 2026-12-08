@@ -220,9 +220,14 @@ local function build()
 	local WINDOW_SIZE_ID = WINDOW_ID
 
 	-- a node ref's rectangle as the game gives it (getPosition(0, 0) and
-	-- (1, 1)), nil when it cannot be read
+	-- (1, 1)), nil when it cannot be read. An expired ref is not read (as
+	-- BHP's nodeRect; an expired state's old() logged a traceback even in
+	-- pcall, IWB-D)
 	local function rectOf(refWrap)
 		if not refWrap then return nil end
+		local expired = false
+		pcall(function() expired = refWrap.hasExpired ~= nil and refWrap:hasExpired() == true end)
+		if expired then return nil end
 		local ok, r = pcall(function()
 			local n = refWrap:get()
 			if n == nil then return nil end
@@ -412,6 +417,10 @@ local function build()
 		-- the old body's redraw goes before its window does (IWB-D); the new
 		-- body sets its own when it is drawn
 		redraw = function() end
+		-- the old window's nodes go with it (the new body and window set
+		-- their own when drawn), so the poll does not read them meanwhile
+		nodes = {}
+		measured = nil
 		windows.removeAllWindows(Window)
 		replaceDialog.close(windows)
 		deps.isEditor = editor()

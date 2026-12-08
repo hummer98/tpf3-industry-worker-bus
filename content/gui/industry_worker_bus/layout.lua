@@ -6,8 +6,9 @@
 -- a long bus name ran it past the dialog's right edge).
 --
 -- Units: a top-level window's byId.getSize came as fractions of the screen
--- [計測 2026-12-04, tf3_kb gui.md], and getPosition gave fractions in
--- other mods' reads [他者の計測 / BHP's geometry.rectUnit]; so numbers all
+-- [計測 2026-12-04, tf3_kb gui.md]; getPosition gave screen px in the
+-- kb's spikes but fractions in a minimap mod's and one spike's reports
+-- (tf3_kb clip_zoom_e2e_20261201.md g3_9) [計測, 食い違い]; so numbers all
 -- within -0.5..1.5 count as fractions and are taken times the viewport,
 -- as BHP's geometry.rectUnit and resize.windowPx do. The unit used is in
 -- the report, so a wrong guess shows.
@@ -98,23 +99,24 @@ function layout.report(raw)
 	return out
 end
 
--- Whether two reports show the same sizes (within half a px) and texts:
--- the dialog writes a new one only when it differs (no write per poll).
+-- Whether two reports show the same sizes (within half a px), the same
+-- verdict and texts: the dialog writes a new one only when it differs (no
+-- write per poll). The places are not compared: the dialog is movable, and
+-- a drag would write on every poll; what the e2e judges (sizes, inside)
+-- does not change with a move.
 function layout.same(a, b)
 	if a == nil or b == nil then return a == b end
 	if a.title ~= b.title or a.industryLine ~= b.industryLine or a.unit ~= b.unit then return false end
+	if a.busInside ~= b.busInside then return false end
 	local function near(x, y)
 		if x == nil or y == nil then return x == y end
 		return math.abs(x - y) <= 0.5
 	end
+	if not near(a.busOver, b.busOver) then return false end
 	for _, k in ipairs({ "window", "bus" }) do
 		local p, q = a[k], b[k]
 		if (p == nil) ~= (q == nil) then return false end
-		if p then
-			for _, c in ipairs({ "x0", "y0", "x1", "y1" }) do
-				if not near(p[c], q[c]) then return false end
-			end
-		end
+		if p and not (near(p.w, q.w) and near(p.h, q.h)) then return false end
 	end
 	local p, q = a.windowSize, b.windowSize
 	if (p == nil) ~= (q == nil) then return false end

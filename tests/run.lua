@@ -2924,6 +2924,110 @@ test("test_ext_state_passes_the_layout", function()
 	truthy(proto.COMMANDS.state.description:find("layout", 1, true), "the command's description names it")
 end)
 
+test("the layout after review: an open over an open drops the old nodes, an expired ref is not read, a move writes nothing", function()
+	local F = dialogWith(basic())
+	local ok, err = pcall(function()
+		local bridge = require(P .. "bridge.lua")
+		local savedGet = bridge.env.getData
+		bridge.env.getData = function() return nil end
+		_G.api.gui.camera = { getSize = function() return { x = 5120, y = 2160 } end }
+		_G.api.gui.byId = { getSize = function() return { x = 0.12, y = 0.2 } end }
+		local reads = 0
+		local function node(x0, y0, x1, y1)
+			return { getPosition = function(_, gx, gy)
+				reads = reads + 1
+				return { x = gx == 0 and x0 or x1, y = gy == 0 and y0 or y1 }
+			end }
+		end
+		F.module.open(F.gameCtx, 100)
+		F.IwbDialog({})
+		F.render()
+		F.node[F.winRef] = node(2000, 600, 2880, 1200)
+		F.node[F.busRef] = node(2300, 700, 2800, 760)
+		local writes = 0
+		local set = bridge.env.setData
+		bridge.env.setData = function(k, v) writes = writes + 1 return set(k, v) end
+		bridge.poll(F.gameCtx)
+		eq(writes, 1)
+		-- dragged 100 px to the left: same sizes, no write
+		F.node[F.winRef] = node(1900, 600, 2780, 1200)
+		F.node[F.busRef] = node(2200, 700, 2700, 760)
+		bridge.poll(F.gameCtx)
+		eq(writes, 1, "a move is not written")
+		-- opened again over the open dialog: before the new body is drawn the
+		-- old nodes are not read
+		F.module.open(F.gameCtx, 100)
+		reads = 0
+		bridge.poll(F.gameCtx)
+		eq(reads, 0, "the old window's nodes not read")
+		truthy(contains(F.rep.layout.missing, "bus"), "nothing measured yet")
+		-- drawn again: read again; an expired ref is skipped
+		F.IwbDialog({})
+		F.render()
+		F.busRef.hasExpired = function() return true end
+		reads = 0
+		bridge.poll(F.gameCtx)
+		eq(reads, 2, "the window read (2 corners), the expired ComboBox ref not")
+		truthy(contains(F.rep.layout.missing, "bus"))
+		F.busRef.hasExpired = nil
+		bridge.env.getData = savedGet
+	end)
+	F.done()
+	if not ok then error(err, 0) end
+end)
+
+test("the layout without a ComboBox (no stop): bus missing, no verdict", function()
+	local W = fresh()
+	local a = stop(W, 100, { 5 })
+	W.noroad[a] = true
+	local F = dialogWith(W)
+	local ok, err = pcall(function()
+		local bridge = require(P .. "bridge.lua")
+		local savedGet = bridge.env.getData
+		bridge.env.getData = function() return nil end
+		_G.api.gui.camera = { getSize = function() return { x = 5120, y = 2160 } end }
+		F.module.open(F.gameCtx, 100)
+		eq(session.current().ev.mode, "nostop")
+		F.IwbDialog({})
+		F.render()
+		F.node[F.winRef] = { getPosition = function(_, gx, gy) return { x = gx == 0 and 2000 or 2880, y = gy == 0 and 600 or 900 } end }
+		bridge.poll(F.gameCtx)
+		local L = F.rep.layout
+		eq(L.window.w, 880)
+		truthy(contains(L.missing, "bus"))
+		eq(L.busInside, nil)
+		bridge.env.getData = savedGet
+	end)
+	F.done()
+	if not ok then error(err, 0) end
+end)
+
+test("the replace confirmation's title is the dialog's title (no industry)", function()
+	local savedRd = package.loaded[P .. "replace_dialog.lua"]
+	local asked = nil
+	package.loaded[P .. "replace_dialog.lua"] = {
+		open = function(windows, d) asked = d return true end,
+		close = function() end, confirm = function() end, shown = function() return false end,
+	}
+	local F = fakeDialog()
+	local savedT = _G._
+	_G._ = function(k) return ({ IWB_TITLE = "Worker bus" })[k] or k end
+	local ok, err = pcall(function()
+		local W = basic()
+		local d = useWorld(F, W)
+		F.module.open(F.gameCtx, 100)
+		session.press(session.current(), "create", d)
+		eq(session.current().ev.mode, "existing")
+		F.click("IWB_REPLACE")
+		truthy(asked, "the confirmation was asked")
+		eq(asked.title, "Worker bus")
+	end)
+	_G._ = savedT
+	F.done()
+	package.loaded[P .. "replace_dialog.lua"] = savedRd
+	if not ok then error(err, 0) end
+end)
+
 test("IWB-1: no ranged unpack call is left in the mod's Lua", function()
 	local p = assert(io.popen("find '" .. root .. "/content' -name '*.lua'"))
 	local files = {}
