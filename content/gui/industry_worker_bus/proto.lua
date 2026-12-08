@@ -45,8 +45,9 @@ proto.COMMANDS = {
 	state = { tag = "reads", args = { industry = { kind = "entity" }, group = { kind = "entity" } },
 		description = "what the dialog decides for an industry, read now (no dialog needed): button, industryStop, "
 			.. "homeStop, candidates, busChoice, existingLine, buttons, notes, errors, ms; and from the dialog side: "
-			.. "dialog (when open), dialogs, view, lastResult. Give industry, or group (a station group: stopSection "
-			.. "tells whether its stop tab shows the section and for which industry, as the tab decides)" },
+			.. "dialog (when open), dialogs, view, lastResult, layout (the open dialog's sizes). Give industry, or "
+			.. "group (a station group: stopSection tells whether its stop tab shows the section and for which "
+			.. "industry, as the tab decides)" },
 	saved = { tag = "reads", args = {}, description = "the save's record: industry -> the line this mod made" },
 	errors = { tag = "reads", args = {}, description = "the errors the dialog side caught (the newest 10)" },
 	result = { tag = "reads", args = { seq = { kind = "positive", required = true } },

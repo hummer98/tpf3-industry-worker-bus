@@ -39,3 +39,10 @@ All notable changes to Industry Worker Bus are recorded here. The format follows
   group, `saved`, `errors`) that work without the dialog open, the last
   press's result kept after the dialog closed, and e2e commands (`open`, `choose`, `press`,
   `close`): docs/e2e.md.
+- The dialog is 440 to 600 wide as its content asks (it grows to the left,
+  beside the industry window), and the bus list is at most as wide as the
+  widest dialog leaves it, so a long bus name no longer runs past the
+  dialog's edge (a name longer than that is cut inside the list). The title
+  is "Worker bus" only; the industry's name is the first line of the dialog,
+  where a long one is not cut. The remote probe's `state` gives the dialog's
+  measured sizes (`layout`).

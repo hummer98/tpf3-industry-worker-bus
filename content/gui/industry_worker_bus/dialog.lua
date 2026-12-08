@@ -26,6 +26,7 @@ local function build()
 	local bridge = require(P .. "bridge.lua")
 	local replaceDialog = require(P .. "replace_dialog.lua")
 	local markMod = require(P .. "mark.lua")
+	local layoutMod = require(P .. "layout.lua")
 	local T = text.T
 	local V, H = builtin.type.Orientation.Vertical, builtin.type.Orientation.Horizontal
 
@@ -178,7 +179,7 @@ local function build()
 		local r = session.press(s, "replace", deps, afterPress)
 		if not r.asked then return r end
 		local windows = opened and windowsOf(opened.gameCtx)
-		local d = { title = T("IWB_TITLE", { industry = s.industryName or "" }), text = s.confirm.text,
+		local d = { title = T("IWB_TITLE"), text = s.confirm.text,
 			ok = T("IWB_REPLACE_OK"), cancel = T("IWB_REPLACE_CANCEL") }
 		local asked = s.confirm
 		local shown = replaceDialog.open(windows, d, function()
@@ -211,8 +212,61 @@ local function build()
 		return r
 	end
 
+	-- The read port's layout (spec 11, docs/e2e.md): the window's and the
+	-- ComboBox's node refs, set as they are drawn, and what was last
+	-- measured (written to the report only when it changes).
+	local nodes = {}
+	local measured = nil
+	local WINDOW_SIZE_ID = WINDOW_ID
+
+	-- a node ref's rectangle as the game gives it (getPosition(0, 0) and
+	-- (1, 1)), nil when it cannot be read
+	local function rectOf(refWrap)
+		if not refWrap then return nil end
+		local ok, r = pcall(function()
+			local n = refWrap:get()
+			if n == nil then return nil end
+			local a, b = n:getPosition(0, 0), n:getPosition(1, 1)
+			return { x0 = a.x, y0 = a.y, x1 = b.x, y1 = b.y }
+		end)
+		return ok and r or nil
+	end
+
+	-- Reads the open dialog's sizes (main thread: the bridge's poll).
+	-- Returns true when they differ from the last read (to be written).
+	local function measure()
+		if not opened then
+			local had = measured ~= nil
+			measured = nil
+			return had
+		end
+		local raw = { window = rectOf(nodes.window), bus = rectOf(nodes.bus), title = nodes.title,
+			industryLine = nodes.industryLine }
+		pcall(function()
+			local v = api.gui.camera.getSize()
+			raw.viewport = { w = v.x, h = v.y }
+		end)
+		pcall(function()
+			local v = api.gui.byId.getSize(WINDOW_SIZE_ID)
+			raw.windowSize = { w = v.x, h = v.y }
+		end)
+		local r = layoutMod.report(raw)
+		if layoutMod.same(r, measured) then return false end
+		measured = r
+		return true
+	end
+
 	local Body = react.RegisterRecipe("IwbDialogBody", function(p)
 		local rev = react.useState(0)
+		-- the ComboBox's node ref for the read port's layout: a hook, so made
+		-- on every draw in the same place; put on the one ComboBox only (one
+		-- ref on two widgets reloaded the UI, tf3_kb gui.md)
+		local busRef = nil
+		if react.useRef and react.ref then
+			local okR, r = pcall(react.useRef, nil)
+			if okR then busRef = r end
+		end
+		nodes.bus = busRef
 		-- a closed body's state is expired, and its old() then writes a stack
 		-- traceback to the log even inside pcall (IWB-D, E-20261208-iwb-second):
 		-- close() and open() drop this redraw, and an expired one does nothing
@@ -230,6 +284,12 @@ local function build()
 			local children = {}
 			local function add(x) children[#children + 1] = x end
 			local notes = s.notes or {}
+			-- 0. the industry: its name is not in the title (a long one was
+			-- cut there, the user's test play 2026-12-09), so on the first line
+			local industryLine = s.industryName and s.industryName ~= "" and T("IWB_INDUSTRY", { industry = s.industryName })
+				or nil
+			nodes.industryLine = industryLine
+			if industryLine then add(row({ txt(industryLine) })) end
 			if ev.mode == "new" or ev.mode == "existing" then
 				local h = ev.homeStop
 				-- 1. the stop
@@ -245,12 +305,13 @@ local function build()
 							content = txt(T("IWB_BUS_ITEM", { name = b.name, cap = b.capacity })) }
 						if b.model == s.model then value = i end
 					end
-					add(row({ txt(T("IWB_BUS"), "iwb-label, font-scale-body"),
-						builtin.ComboBox{ meta = { class = "iwb-bus" }, items = items, value = value,
-							onValueChange = guard.wrap("bus IwbDialog", function(i)
-								local b = list[i]
-								if b and session.choose(s, b.model, nil) then changed() end
-							end) } }))
+					local params = { meta = { class = "iwb-bus" }, items = items, value = value,
+						onValueChange = guard.wrap("bus IwbDialog", function(i)
+							local b = list[i]
+							if b and session.choose(s, b.model, nil) then changed() end
+						end) }
+					local combo = busRef and builtin.ComboBox(react.ref(busRef), params) or builtin.ComboBox(params)
+					add(row({ txt(T("IWB_BUS"), "iwb-label, font-scale-body"), combo }))
 				else
 					add(row({ txt(T("IWB_BUS"), "iwb-label, font-scale-body"), txt(T("IWB_NO_BUS_MODEL"), text.classOf("IWB_NO_BUS_MODEL") .. ", font-scale-body") }))
 				end
@@ -312,6 +373,8 @@ local function build()
 		end
 		local had = session.close(deps)
 		opened = nil
+		measured = nil
+		nodes = {}
 		changed()
 		-- the body is gone with the window: its redraw must not run again
 		-- (a second guard: redraw's hasExpired check alone keeps old() off)
@@ -320,10 +383,23 @@ local function build()
 	end
 
 	Window = react.RegisterWrapperRecipe("IwbDialog", builtin.Window, function(p)
-		local s = session.current()
+		-- the window's own node for the read port's layout (BHP's BhpWindow
+		-- does the same; whether useSelfRef gives the Window's node in a
+		-- wrapper recipe is not on record [推測]: the layout's windowSize,
+		-- byId.getSize, is read beside it). Guarded: no read is worth the
+		-- window
+		if react.useSelfRef then
+			local okR, r = pcall(react.useSelfRef)
+			nodes.window = okR and r or nil
+		end
 		local onClose = guard.wrap("close IwbDialog", close)
+		-- the title without the industry's name (on the body's first line):
+		-- with it a long name was cut at 440, and a window grown to 600
+		-- would still cut a long English one (spec 4.1)
+		local title = T("IWB_TITLE")
+		nodes.title = title
 		return builtin.Window{ meta = { class = "iwb-window" }, id = WINDOW_ID,
-			title = T("IWB_TITLE", { industry = s and s.industryName or "" }), closable = true, movable = true,
+			title = title, closable = true, movable = true,
 			onClose = onClose, content = builtin.BoxLayout{ orientation = V, children = { Body{} } },
 			initialX = 1, initialY = 0.5, autoFocusOnBecomingVisible = true }
 	end)
@@ -387,11 +463,13 @@ local function build()
 			-- lastResult from the session, not the dialog: kept after the
 			-- dialog closed (a "路線を作る" that went well closes it)
 			return { dialog = session.report(s), dialogs = session.count(), view = s and s.view or nil,
-				lastResult = session.lastResult() }
+				lastResult = session.lastResult(), layout = measured }
 		end,
+		measure = measure,
 	})
 
-	return { open = open, close = close, Window = Window, view = view, deps = deps, mark = MARK }
+	return { open = open, close = close, Window = Window, view = view, deps = deps, mark = MARK, measure = measure,
+		nodes = function() return nodes end }
 end
 
 local module = nil

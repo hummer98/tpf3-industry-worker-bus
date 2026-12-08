@@ -34,7 +34,8 @@ bridge.env = {
 
 -- controller: { open(gameCtx, industry) -> report, choose(args) -> report,
 -- press(args) -> report, close() -> report, snapshot() -> { dialog,
--- dialogs, view, lastResult } } (dialog.lua)
+-- dialogs, view, lastResult, layout }, measure() -> true when the dialog's
+-- laid-out sizes changed } (dialog.lua)
 local controller = nil
 function bridge.setController(c) controller = c end
 
@@ -49,7 +50,8 @@ function bridge.write()
 		if ok and type(s) == "table" then snap = s end
 	end
 	bridge.env.setData(proto.REP_KEY, { v = proto.VERSION, reports = reports, dialog = snap.dialog or { open = false },
-		dialogs = snap.dialogs or 0, view = snap.view, lastResult = snap.lastResult, wall = bridge.env.wallTime() })
+		dialogs = snap.dialogs or 0, view = snap.view, lastResult = snap.lastResult, layout = snap.layout,
+		wall = bridge.env.wallTime() })
 	pcall(diag.flush)
 end
 
@@ -104,6 +106,13 @@ function bridge.poll(gameCtx)
 		if not (controller and controller.snapshot and (controller.snapshot().dialogs or 0) > 0) then
 			pcall(bridge.clearStale)
 		end
+	end
+	-- the dialog's sizes (the read port's layout): written only when they
+	-- changed since the last read (a few times as the dialog opens and
+	-- settles, not on every poll)
+	if controller and controller.measure then
+		local okM, changedM = pcall(controller.measure)
+		if okM and changedM then bridge.write() end
 	end
 	local data = bridge.env.getData(proto.REQ_KEY)
 	if data == nil then return end

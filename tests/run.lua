@@ -1722,9 +1722,24 @@ local function fakeDialog()
 	-- only what game_read touches before its pcalls (read.name)
 	_G.api = { engine = { util = {} }, gui = { game = {} } }
 	local builtin = { type = { Orientation = { Vertical = "V", Horizontal = "H" } } }
+	-- builtin.X(params) or builtin.X(react.ref(r), params), as the game's
 	setmetatable(builtin, { __index = function(_, k)
-		return function(t) t = t or {}; t._w = k; return t end
+		return function(a, b)
+			local t = b or a or {}
+			if b ~= nil then t._ref = a end
+			t._w = k
+			return t
+		end
 	end })
+	-- the node refs: one for the body's useRef (the ComboBox), one for the
+	-- window's useSelfRef; get() gives F.node[ref] (nil: not attached)
+	F.node = {}
+	local function fakeRef(name)
+		local r = { name = name }
+		function r:get() return F.node[self] end
+		return r
+	end
+	F.busRef, F.winRef = fakeRef("bus"), fakeRef("window")
 	function F.newState()
 		local st = { v = 0, expired = false }
 		function st:old()
@@ -1741,6 +1756,9 @@ local function fakeDialog()
 		RegisterRecipe = function(name, fn) F[name] = fn; return fn end,
 		RegisterWrapperRecipe = function(name, b, fn) F[name] = fn; return { recipe = name } end,
 		useState = function() return F.state end,
+		useRef = function() return F.busRef end,
+		useSelfRef = function() return F.winRef end,
+		ref = function(r) return { is_react_ref_info = true, data = r } end,
 		onStepTimer = function() end, enqueueJoin = function() end,
 		fireEvent = function(target, name, param)
 			if F.eventError then error(F.eventError) end
@@ -2669,6 +2687,241 @@ test("game_read: the stop's construction, its subconstructions, an industry", fu
 	eq(read.isIndustry(nil), false)
 	_G.api = nil
 	package.loaded[P .. "game_read.lua"] = nil
+end)
+
+------------------------------------------------------------------------
+-- 2026-12-09 test play: the dialog's width follows its content (440-600),
+-- the ComboBox has a widest size, the title without the industry, and the
+-- read port's layout
+------------------------------------------------------------------------
+
+local function cssRules()
+	local rules = {}
+	package.preload["::/gui/main/stylesheetutil.lua"] = function()
+		return { makeAdder = function(result) return function(sel, props) rules[sel] = props end end }
+	end
+	package.loaded["::/gui/main/stylesheetutil.lua"] = nil
+	local chunk = assert(loadfile(root .. "/content/gui/industry_worker_bus/iwb.css.lua"))
+	chunk()
+	data()
+	data = nil
+	return rules
+end
+
+test("the dialog is 440 to 600 wide, the ComboBox at most what 600 has beside the label (iwb.css.lua)", function()
+	local rules = cssRules()
+	local w = rules["Window!iwb-window"]
+	eq(w.minSize[1], 440, "least width")
+	eq(w.maxSize[1], 600, "widest: the content may widen it")
+	eq(w.minSize[2], -1)
+	eq(w.maxSize[2], -1, "the height as the content asks")
+	-- still placed by its right edge, so it grows to the left only
+	eq(w.anchorPoint[1], 1)
+	eq(w.margin[2], 495)
+	local pad = rules["Window!iwb-window Window::Content"].padding
+	local label = rules["TextView!iwb-label"].minSize[1]
+	local bus = rules["ComboBox!iwb-bus"]
+	truthy(bus.maxSize, "the ComboBox has a widest size (a long bus name ran past the dialog)")
+	eq(bus.maxSize[1], 600 - 8 * 2 - 90 - 10)
+	eq(bus.maxSize[2], -1)
+	truthy(bus.maxSize[1] + label + pad[2] + pad[4] < w.maxSize[1], "the label, the ComboBox and the padding fit in 600")
+	eq(bus.minSize[1], 300, "the least width kept")
+	truthy(bus.maxSize[1] >= bus.minSize[1])
+end)
+
+test("the title is the mod's name only; the industry is the body's first line (ja and en)", function()
+	local f = assert(io.open(root .. "/strings.json"))
+	local js = f:read("*a")
+	f:close()
+	truthy(js:find('"IWB_TITLE": "Worker bus",', 1, true), "en title")
+	truthy(js:find('"IWB_TITLE": "通勤バス",', 1, true), "ja title")
+	truthy(js:find('"IWB_INDUSTRY": "Industry: {industry}",', 1, true), "en industry line")
+	truthy(js:find('"IWB_INDUSTRY": "産業: {industry}",', 1, true), "ja industry line")
+	local F = fakeDialog()
+	local savedT = _G._
+	_G._ = function(k)
+		return ({ IWB_TITLE = "Worker bus", IWB_INDUSTRY = "Industry: {industry}" })[k] or k
+	end
+	local ok, err = pcall(function()
+		local W = basic()
+		useWorld(F, W)
+		_G.api.engine.util.getEntityName = function(e) return e == 100 and "Whitchurch Cement Plant" or nil end
+		F.module.open(F.gameCtx, 100)
+		local win = F.IwbDialog({})
+		eq(win.title, "Worker bus", "no industry in the title")
+		local body = F.render()
+		local first = body.children[1]
+		eq(first.layout.children[1].text, "Industry: Whitchurch Cement Plant", "the first line names the industry")
+		-- nostop: the line is there too (the title no longer names it)
+		local W2 = fresh()
+		local a = stop(W2, 100, { 5 })
+		W2.noroad[a] = true
+		useWorld(F, W2)
+		F.module.open(F.gameCtx, 100)
+		eq(session.current().ev.mode, "nostop")
+		eq(F.render().children[1].layout.children[1].text, "Industry: Whitchurch Cement Plant")
+	end)
+	_G._ = savedT
+	F.done()
+	if not ok then error(err, 0) end
+end)
+
+test("the ComboBox carries the body's node ref (the read port's layout)", function()
+	local F = fakeDialog()
+	local ok, err = pcall(function()
+		useWorld(F, basic())
+		F.module.open(F.gameCtx, 100)
+		local combo = nil
+		local function walk(n)
+			if type(n) ~= "table" then return end
+			if n._w == "ComboBox" then combo = n end
+			for _, k in ipairs({ "children", "layout", "content" }) do
+				local c = n[k]
+				if type(c) == "table" then
+					if c._w then walk(c) else for _, x in ipairs(c) do walk(x) end end
+				end
+			end
+		end
+		walk(F.render())
+		truthy(combo, "a ComboBox drawn")
+		truthy(combo._ref and combo._ref.is_react_ref_info, "made with react.ref")
+		eq(combo._ref.data, F.busRef)
+		eq(combo.meta.class, "iwb-bus")
+	end)
+	F.done()
+	if not ok then error(err, 0) end
+end)
+
+test("layout.report: fractions times the viewport, the ComboBox inside or over", function()
+	local layout = require(P .. "layout.lua")
+	-- fractions (getPosition's unit in other mods' reads): times 5120 x 2160
+	local r = layout.report({ viewport = { w = 5120, h = 2160 },
+		window = { x0 = 0.5, y0 = 0.25, x1 = 0.75, y1 = 0.5 }, bus = { x0 = 0.55, y0 = 0.3, x1 = 0.7, y1 = 0.32 },
+		windowSize = { w = 0.25, h = 0.25 }, title = "Worker bus", industryLine = "Industry: X" })
+	eq(r.unit, "fraction")
+	eq(r.window.x0, 2560)
+	eq(r.window.w, 1280)
+	eq(r.window.h, 540)
+	eq(r.windowSize.w, 1280)
+	eq(r.bus.x1, 0.7 * 5120)
+	eq(r.busInside, true)
+	eq(r.busOver, 0)
+	eq(r.title, "Worker bus")
+	eq(r.industryLine, "Industry: X")
+	eq(#r.missing, 0)
+	-- px as they are; the ComboBox 80 px past the right edge
+	r = layout.report({ viewport = { w = 5120, h = 2160 }, window = { x0 = 2000, y0 = 600, x1 = 2880, y1 = 1200 },
+		bus = { x0 = 2300, y0 = 700, x1 = 2960, y1 = 760 } })
+	eq(r.unit, "px")
+	eq(r.window.w, 880)
+	eq(r.busOver, 80)
+	eq(r.busInside, false)
+	-- within SLACK_PX still inside (the rounding of fractions)
+	r = layout.report({ window = { x0 = 2000, y0 = 600, x1 = 2880, y1 = 1200 }, bus = { x0 = 2300, y0 = 700, x1 = 2880.5, y1 = 760 } })
+	eq(r.busInside, true)
+	eq(r.busOver, 0.5)
+	-- missing parts: no verdict, said which
+	r = layout.report({ viewport = { w = 100, h = 100 }, window = { x0 = 0.1, y0 = 0.1, x1 = 0.5, y1 = 0.5 } })
+	eq(r.busInside, nil)
+	truthy(contains(r.missing, "bus"), "bus missing")
+	truthy(contains(r.missing, "windowSize"), "windowSize missing")
+	-- fractions without a viewport cannot be made px
+	r = layout.report({ window = { x0 = 0.1, y0 = 0.1, x1 = 0.5, y1 = 0.5 } })
+	eq(r.window, nil)
+	truthy(contains(r.missing, "viewport"))
+	-- nothing, nil, NaN: no error
+	r = layout.report(nil)
+	eq(r.unit, "none")
+	r = layout.report({ window = { x0 = 0 / 0, y0 = 0, x1 = 1, y1 = 1 } })
+	eq(r.window, nil)
+	-- same: within half a px, and the texts
+	local a = layout.report({ window = { x0 = 10, y0 = 10, x1 = 890, y1 = 500 }, title = "T" })
+	local b = layout.report({ window = { x0 = 10.3, y0 = 10, x1 = 890, y1 = 500 }, title = "T" })
+	eq(layout.same(a, b), true)
+	b = layout.report({ window = { x0 = 10, y0 = 10, x1 = 1210, y1 = 500 }, title = "T" })
+	eq(layout.same(a, b), false, "the window grew")
+	b = layout.report({ window = { x0 = 10, y0 = 10, x1 = 890, y1 = 500 }, title = "U" })
+	eq(layout.same(a, b), false, "the title changed")
+	eq(layout.same(nil, nil), true)
+	eq(layout.same(a, nil), false)
+end)
+
+test("the read port's layout: measured on the bridge's poll, written only when it changes", function()
+	local F = dialogWith(basic())
+	local ok, err = pcall(function()
+		local bridge = require(P .. "bridge.lua")
+		local savedGet = bridge.env.getData
+		bridge.env.getData = function() return nil end
+		F.module.open(F.gameCtx, 100)
+		F.IwbDialog({})
+		F.render()
+		-- the game: the viewport, the window's size by id, the two nodes
+		local sizeAsked = nil
+		_G.api.gui.camera = { getSize = function() return { x = 5120, y = 2160 } end }
+		_G.api.gui.byId = { getSize = function(id) sizeAsked = id return { x = 0.12, y = 0.2 } end }
+		local function node(x0, y0, x1, y1)
+			return { getPosition = function(_, gx, gy)
+				return { x = gx == 0 and x0 or x1, y = gy == 0 and y0 or y1 }
+			end }
+		end
+		F.node[F.winRef] = node(2000, 600, 2880, 1200)
+		F.node[F.busRef] = node(2300, 700, 2960, 760)
+		local writes = 0
+		local set = bridge.env.setData
+		bridge.env.setData = function(k, v) writes = writes + 1 return set(k, v) end
+		bridge.poll(F.gameCtx)
+		eq(writes, 1, "the first measure is written")
+		eq(sizeAsked, "iwb-dialog")
+		local L = F.rep.layout
+		truthy(L, "layout in the report")
+		eq(L.window.w, 880)
+		eq(L.bus.x1, 2960)
+		eq(L.busInside, false)
+		eq(L.busOver, 80)
+		eq(L.windowSize.w, 0.12 * 5120)
+		eq(L.title, "IWB_TITLE")
+		bridge.poll(F.gameCtx)
+		bridge.poll(F.gameCtx)
+		eq(writes, 1, "nothing changed: no write")
+		-- the window widened: written again
+		F.node[F.winRef] = node(1920, 600, 2960, 1200)
+		bridge.poll(F.gameCtx)
+		eq(writes, 2)
+		eq(F.rep.layout.busInside, true)
+		eq(F.rep.layout.window.w, 1040)
+		-- a node that errors: no error out of the poll, the part missing
+		F.node[F.busRef] = { getPosition = function() error("expired") end }
+		bridge.poll(F.gameCtx)
+		eq(writes, 3)
+		truthy(contains(F.rep.layout.missing, "bus"))
+		eq(F.rep.layout.busInside, nil)
+		-- closed: the layout goes from the report
+		F.module.close()
+		eq(F.rep.layout, nil, "no layout once closed")
+		eq(F.module.measure(), false, "nothing to write after the close")
+		bridge.env.getData = savedGet
+	end)
+	F.done()
+	if not ok then error(err, 0) end
+end)
+
+test("test_ext_state_passes_the_layout", function()
+	local W = basic()
+	local ext = loadExt(W)
+	local proto = require(P .. "proto.lua")
+	saveData[proto.REP_KEY] = { dialog = { open = true, industry = 100 }, dialogs = 1,
+		layout = { unit = "px", window = { x0 = 1, y0 = 2, x1 = 881, y1 = 500, w = 880, h = 498 }, busInside = true,
+			busOver = 0, title = "Worker bus", missing = {} } }
+	local res = ext.commands.state.run({ industry = 100 }, probeCtx())
+	truthy(res.layout, "layout in state")
+	eq(res.layout.window.w, 880)
+	eq(res.layout.busInside, true)
+	eq(res.layout.title, "Worker bus")
+	saveData[proto.REP_KEY] = { dialog = { open = false }, dialogs = 0 }
+	res = ext.commands.state.run({ industry = 100 }, probeCtx())
+	eq(res.layout, nil, "none without a dialog")
+	saveData[proto.REP_KEY] = nil
+	truthy(proto.COMMANDS.state.description:find("layout", 1, true), "the command's description names it")
 end)
 
 test("IWB-1: no ranged unpack call is left in the mod's Lua", function()

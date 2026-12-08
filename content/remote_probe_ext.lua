@@ -152,6 +152,11 @@ local function stateOf(ctx, ev, rep, saved)
 		out.lastResult = rep.lastResult
 		if type(out.lastResult.vehicles) == "table" then out.lastResult.vehicles = arr(ctx, out.lastResult.vehicles) end
 	end
+	-- the open dialog's sizes as last measured (docs/e2e.md layout)
+	if rep and type(rep.layout) == "table" then
+		out.layout = rep.layout
+		if type(out.layout.missing) == "table" then out.layout.missing = arr(ctx, out.layout.missing) end
+	end
 	return out
 end
 
