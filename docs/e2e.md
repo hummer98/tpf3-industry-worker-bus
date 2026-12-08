@@ -28,6 +28,7 @@ python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus press '{"button": "
 
 - セクション「通勤バス」は、産業ウィンドウの**停留所タブ**に出る（`content/gui/iwb_stop_card.res.lua`、`::StationGroupEowExtensionPoint`、order 40 = IPD の 50・AAT の 90 より上）。停留所タブの中身はバニラの駅ウィンドウと同じ StationGroupWindowContent で、町の停留所の駅ウィンドウにも同じ拡張点が出る。セクションは、その駅グループが産業の乗り場（`pick.industryStop` が返す駅グループ）のときだけ描く。判定は `pick.stopButton`（駅グループ → `STATION_GROUP.stations` → `getConstructionEntityForStation` → construction の subconstructions のうち INDUSTRY を持つもの → その産業の乗り場がこの駅グループか → `pick.button` の条件）。他社の停留所（`ownershipState` が `Foreign`）では condition で出さない。
 - 停留所タブを開くには、**産業の乗り場の station**（駅グループではない）の entity で `tf3ctl window --entity <station>` を送る【ソース、未計測】。読み筋: remote_probe の `window` は `react.fireEvent(nil, "selectEntity", {entity, stack = false})` を送る → `view_manager_util.wouldCreateView` は SUBCONSTRUCTION を持つ entity に `(産業, …, true, station)` を返す（view_manager_util.tl 262〜269。産業の construction からは INDUSTRY の subconstruction が選ばれる、同 160〜163）→ `replacedEntity = station` が `ConstructionWindow` の `initialSubconstruction` になり、そのタブで開く（make_entity_window.tl 415〜442・184〜198）。産業ウィンドウがもう開いているときは、`openEntityEntry` の `replacedEntity` でタブが替わる（make_entity_window.tl 217〜220）。station が SUBCONSTRUCTION を持つかは、ゲームで見ていない。
+- station が SUBCONSTRUCTION を持たなかったときは、`wouldCreateView` が駅グループを返し（view_manager_util.tl 276〜278）、産業ウィンドウでなく単独の駅ウィンドウが開く、と読める【ソース、未計測】。その駅ウィンドウにもセクションは出る（同じ StationGroupWindowContent）ので、判定と `open` の受け口の確認には使える。ただし frame は「産業ウィンドウの停留所タブ」の絵にならない（ウィンドウの題とタブの有無で見分ける）。
 - 駅グループの entity で `selectEntity` を送ると、`wouldCreateView` が駅グループの最初の station の construction を返し（view_manager_util.tl 199〜214）、産業ウィンドウが**産業タブ**で開く【ソース】。駅ウィンドウは開かないので、こちらは停留所タブの代わりにならない。
 - 開けなかったら、`state '{"group": G}'` の `stopSection` で判定だけを読み、絵はユーザーの手動ゲーム内確認に回す（タブはクリックが要り、tf3ctl はクリックを送らない）。
 
@@ -35,8 +36,8 @@ python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus press '{"button": "
 
 - 路線ができて、頼んだ台数を全部買えたとき（`lastResult` の `action` が `create`・`why` が無し・`line` がある・`bought` = `wanted`）だけ、ダイアログを閉じ（`close()`、印も消える）、続けて作った路線の路線ウィンドウを `react.fireEvent(nil, "selectEntity", {entity = line, stack = true})` で開く（バニラの路線管理の「路線ウィンドウを開く」と同じ、manager_window.tl 2270〜2281）。`stack = true` なので産業ウィンドウは残る。
 - 失敗（`nodepot`・`refused`・`notime`・`noterminal`・`linecreate`）と、買えた台数が足りないときは、ダイアログを残して理由を出す（今までどおり）。
-- これはコマンドの答えの callback の中で走る。そこから送った `selectEntity` で路線ウィンドウが開くかは記録が無い【推測】ので、e2e で見る: `lastResult.closed`（閉じたら true）、`lastResult.lineWindow`（`sent`: fireEvent がエラーなく返ったか・`line`・`why`: エラーの文）。`sent: true` でも開いたとは限らない。開いたかは frame で見る。
-- 押す前にダイアログを閉じていたとき（答えが閉じたあとに返った）は、閉じも開きもしない（`lastResult.closed` は無し）。
+- これはコマンドの答えの callback の中で走る。そこから送った `selectEntity` で路線ウィンドウが開くかは記録が無い【推測】ので、e2e で見る: `lastResult.closed`（閉じたら true）、`lastResult.lineWindow`（`sent`: fireEvent がエラーなく返ったか・`line`・`why`: エラーの文）。`sent: true` でも開いたとは限らない。開いたかは frame で見る。閉じる（`removeAllWindows`・確認のダイアログ・`removeZone`）も同じ callback の中で走る（これまで callback でしていたのは作り直しと bridge の書き込みだけ）ので、ダイアログが消えたかも frame で見る。どちらかが効かなければ、次の手は、閉じると開くをまとめて 1 つの `react.enqueueJoin` に入れる形。
+- 答えが返る前にダイアログを閉じていたときは、閉じも開きもしない（`lastResult.closed` は無し）。ただし、閉じたあと同じ産業のダイアログを開き直していたら、結果はその開き直したダイアログに入り（上の「しくみ」）、そのダイアログを閉じて路線ウィンドウを開く。別の産業のダイアログが開いていれば、そのダイアログはそのまま。
 
 ## 命令の一覧
 

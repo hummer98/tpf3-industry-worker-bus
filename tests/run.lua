@@ -2459,6 +2459,171 @@ test("test_line_window_event_refused_is_reported", function()
 	if not ok then error(err, 0) end
 end)
 
+test("an answer that comes later, the dialog open: closed, the line's window opened", function()
+	local W = basic()
+	local B = fakeBuilder(W, nil, true)
+	local F = dialogWith(W, B)
+	local ok, err = pcall(function()
+		F.module.open(F.gameCtx, 100)
+		F.click("IWB_CREATE")
+		truthy(session.current(), "open while the answer waits")
+		eq(#F.events, 0)
+		B.flush()
+		eq(session.current(), nil, "closed when the answer came")
+		eq(#F.events, 1)
+		eq(F.events[1].param.entity, 700)
+		eq(session.lastResult().closed, true)
+	end)
+	F.done()
+	if not ok then error(err, 0) end
+end)
+
+test("closed, opened again for the same industry: that dialog closes and the line opens", function()
+	local W = basic()
+	local B = fakeBuilder(W, nil, true)
+	local F = dialogWith(W, B)
+	local ok, err = pcall(function()
+		F.module.open(F.gameCtx, 100)
+		F.click("IWB_CREATE")
+		F.module.close()
+		F.module.open(F.gameCtx, 100)
+		truthy(session.current().busy, "busy until the answer")
+		B.flush()
+		eq(session.current(), nil, "the dialog shown (opened again) closes")
+		eq(#F.events, 1)
+		eq(F.events[1].param.entity, 700)
+	end)
+	F.done()
+	if not ok then error(err, 0) end
+end)
+
+test("closed, another industry's dialog open: it stays, no line window", function()
+	local W = basic()
+	W.industries[200] = { con = 201, x = 50, y = 0 }
+	W.cons[201] = { stations = { 210 }, subs = { 200, 210 } }
+	W.stationGroup[210] = 220
+	W.stationCon[210] = 201
+	W.groups[220] = { stations = { 210 }, bus = true, terms = { { { passengers = true, modes = { [3] = true } } } },
+		x = 50, y = 0, z = 0, name = "Other stop" }
+	W.pcs[200] = { type = 2, capacity = 20 }
+	local B = fakeBuilder(W, nil, true)
+	local F = dialogWith(W, B)
+	local ok, err = pcall(function()
+		F.module.open(F.gameCtx, 100)
+		F.click("IWB_CREATE")
+		F.module.open(F.gameCtx, 200)
+		B.flush()
+		truthy(session.current(), "the other industry's dialog stays")
+		eq(session.current().industry, 200)
+		eq(#F.events, 0)
+		eq(session.lastResult().industry, 100)
+		eq(session.lastResult().closed, nil)
+	end)
+	F.done()
+	if not ok then error(err, 0) end
+end)
+
+-- iwb_stop_card.script.lua on a fake react: the joins run at once, the
+-- plugin's states kept across draws
+local function fakeStopCard(W)
+	local C = { joins = 0 }
+	_G.api = { engine = { util = {} }, gui = { game = {} } }
+	local builtin = { type = { Orientation = { Vertical = "V", Horizontal = "H" } } }
+	setmetatable(builtin, { __index = function(_, k)
+		return function(t) t = t or {}; t._w = k; return t end
+	end })
+	local slots, i = {}, 0
+	local function slot(init)
+		i = i + 1
+		if not slots[i] then slots[i] = { v = init } end
+		return slots[i]
+	end
+	local react = {
+		RegisterRecipe = function(name, fn) C[name] = fn; return fn end,
+		RegisterWrapperRecipe = function(name, b, fn) return { recipe = name } end,
+		RegisterPluginRecipe = function(ep, name, fn) C.ep = ep; C[name] = fn; return fn end,
+		useState = function(init)
+			local st = slot(init)
+			return { old = function() return st.v end, set = function(_, v) st.v = v end, hasExpired = function() return false end }
+		end,
+		useRef = function(init)
+			local st = slot(init)
+			return { get = function() return st.v end, set = function(_, v) st.v = v end }
+		end,
+		enqueueJoin = function(fn) C.joins = C.joins + 1; fn() end,
+		onStepTimer = function() end,
+		fireEvent = function() end,
+	}
+	_G.ug_require = function(name)
+		if name == "::/gui/main/builtin.lua" then return builtin end
+		if name == "::/gui/main/react.lua" then return react end
+		if name == "::/gui/main/content_card.tl" then
+			return { ContentCard = function(t) t._w = "ContentCard"; return t end,
+				makeRecipeAndParam = function(r, p) return { recipe = r, param = p } end }
+		end
+		if name == "::/gui/entity_window/station_group/station_group_eow.script.tl" then
+			return { StationGroupEowExtensionPoint = "SGEP" }
+		end
+		error("no " .. name)
+	end
+	local R = fakeReader(W)
+	R.log = function() end
+	package.loaded[P .. "game_read.lua"] = R
+	package.loaded[P .. "dialog.lua"] = nil
+	local chunk = assert(loadfile(root .. "/content/gui/iwb_stop_card.script.lua"))
+	chunk()
+	C.module = data()
+	-- one draw of the plugin for a station group (the states kept)
+	function C.draw(group)
+		i = 0
+		return C.IwbStopCard({ entityId = group, gameCtx = {}, ownershipState = "Player" })
+	end
+	function C.done()
+		_G.ug_require = nil
+		_G.api = nil
+		_G.data = nil
+		package.loaded[P .. "game_read.lua"] = nil
+		package.loaded[P .. "dialog.lua"] = nil
+		require(P .. "bridge.lua")._reset()
+		session._reset()
+	end
+	return C
+end
+
+test("the stop card draws the section for the industry's stop only, after its join", function()
+	local W, g = basic()
+	local C = fakeStopCard(W)
+	local ok, err = pcall(function()
+		eq(C.ep, "SGEP", "at StationGroupEowExtensionPoint")
+		-- first draw: asked in a join, nothing drawn yet
+		local out = C.draw(120)
+		eq(out._w, "BoxLayout")
+		eq(#out.children, 0, "empty until decided")
+		eq(C.joins, 1)
+		-- next draw: decided, the section for industry 100
+		out = C.draw(120)
+		eq(out.child._w, "ContentCard")
+		eq(out.child.recipeAndParamPermanent.param.entityId, 100, "the dialog opens for the industry, not the group")
+		eq(C.joins, 1, "asked once")
+		-- a town stop: nothing (not the last group's section), asked once
+		out = C.draw(g)
+		eq(out.child, nil, "the industry's section is not drawn for another group")
+		out = C.draw(g)
+		eq(out.child, nil)
+		eq(#out.children, 0)
+		eq(C.joins, 2)
+		-- back to the industry's stop: asked again for that group
+		C.draw(120)
+		out = C.draw(120)
+		eq(out.child.recipeAndParamPermanent.param.entityId, 100)
+		-- the condition
+		eq(C.module.condition({ ownershipState = "Foreign" }), false)
+		eq(C.module.condition({ ownershipState = "None" }), true)
+	end)
+	C.done()
+	if not ok then error(err, 0) end
+end)
+
 test("D-20261208-05: no 足す or 置く in the texts", function()
 	local f = assert(io.open(root .. "/strings.json"))
 	local js = f:read("*a")

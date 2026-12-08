@@ -179,7 +179,9 @@ function M.lastResult() return last end
 -- opened again, that one takes the result (it is the one shown). A create
 -- that closes the dialog (M.closesAfter) leaves the line in s.openLine for
 -- onDone (dialog.lua closes the dialog and opens the line's window), only
--- for a dialog still open.
+-- for a dialog open when the answer came: the one that pressed, or the
+-- same industry's opened again (it is the one shown); none when the
+-- dialog was closed, or another industry's is open.
 local function finish(pressed, r, deps, onDone)
 	if inflight[pressed.industry] == pressed then inflight[pressed.industry] = nil end
 	local s = pressed
