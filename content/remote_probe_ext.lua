@@ -156,6 +156,7 @@ local function stateOf(ctx, ev, rep, saved)
 	if rep and type(rep.layout) == "table" then
 		out.layout = rep.layout
 		if type(out.layout.missing) == "table" then out.layout.missing = arr(ctx, out.layout.missing) end
+		if type(out.layout.zero) == "table" then out.layout.zero = arr(ctx, out.layout.zero) end
 	end
 	return out
 end

@@ -212,9 +212,9 @@ local function build()
 		return r
 	end
 
-	-- The read port's layout (spec 11, docs/e2e.md): the window's and the
-	-- ComboBox's node refs, set as they are drawn, and what was last
-	-- measured (written to the report only when it changes).
+	-- The read port's layout (spec 11, docs/e2e.md): the window's, the
+	-- content's and the ComboBox's node refs, set as they are drawn, and
+	-- what was last measured (written to the report only when it changes).
 	local nodes = {}
 	local measured = nil
 	local WINDOW_SIZE_ID = WINDOW_ID
@@ -245,15 +245,17 @@ local function build()
 			measured = nil
 			return had
 		end
-		local raw = { window = rectOf(nodes.window), bus = rectOf(nodes.bus), title = nodes.title,
-			industryLine = nodes.industryLine }
+		local raw = { window = rectOf(nodes.window), content = rectOf(nodes.content), bus = rectOf(nodes.bus),
+			title = nodes.title, industryLine = nodes.industryLine }
 		pcall(function()
 			local v = api.gui.camera.getSize()
 			raw.viewport = { w = v.x, h = v.y }
 		end)
+		-- as the game gives it, for the kb only (its unit on this window is
+		-- not known, IWB-2; layout.lua judges nothing on it)
 		pcall(function()
 			local v = api.gui.byId.getSize(WINDOW_SIZE_ID)
-			raw.windowSize = { w = v.x, h = v.y }
+			raw.windowSizeRaw = { x = v.x, y = v.y }
 		end)
 		local r = layoutMod.report(raw)
 		if layoutMod.same(r, measured) then return false end
@@ -272,6 +274,15 @@ local function build()
 			if okR then busRef = r end
 		end
 		nodes.bus = busRef
+		-- the body's own node (its BoxLayout, the window's content) for the
+		-- read port's layout: base reads a content recipe's useSelfRef the
+		-- same way (entity windows' content_card.useShowCalloutOnRight,
+		-- construction.tl 3976). In a plain recipe, not the wrapper: there
+		-- useSelfRef gave 0 (IWB-2)
+		if react.useSelfRef then
+			local okS, r = pcall(react.useSelfRef)
+			nodes.content = okS and r or nil
+		end
 		-- a closed body's state is expired, and its old() then writes a stack
 		-- traceback to the log even inside pcall (IWB-D, E-20261208-iwb-second):
 		-- close() and open() drop this redraw, and an expired one does nothing
@@ -388,25 +399,28 @@ local function build()
 	end
 
 	Window = react.RegisterWrapperRecipe("IwbDialog", builtin.Window, function(p)
-		-- the window's own node for the read port's layout (BHP's BhpWindow
-		-- does the same; whether useSelfRef gives the Window's node in a
-		-- wrapper recipe is not on record [推測]: the layout's windowSize,
-		-- byId.getSize, is read beside it). Guarded: no read is worth the
-		-- window
-		if react.useSelfRef then
-			local okR, r = pcall(react.useSelfRef)
-			nodes.window = okR and r or nil
+		-- the window's own node for the read port's layout: a ref put on the
+		-- builtin.Window itself, as on the ComboBox (react.lua makes the node
+		-- ref of the widget it is handed to, 303-339). The wrapper's
+		-- useSelfRef read (0, 0) for every corner (IWB-2 [計測]). A hook, so
+		-- made on every draw; guarded: no read is worth the window
+		local winRef = nil
+		if react.useRef and react.ref then
+			local okR, r = pcall(react.useRef, nil)
+			if okR then winRef = r end
 		end
+		nodes.window = winRef
 		local onClose = guard.wrap("close IwbDialog", close)
 		-- the title without the industry's name (on the body's first line):
 		-- with it a long name was cut at 440, and a window grown to 600
 		-- would still cut a long English one (spec 4.1)
 		local title = T("IWB_TITLE")
 		nodes.title = title
-		return builtin.Window{ meta = { class = "iwb-window" }, id = WINDOW_ID,
+		local params = { meta = { class = "iwb-window" }, id = WINDOW_ID,
 			title = title, closable = true, movable = true,
 			onClose = onClose, content = builtin.BoxLayout{ orientation = V, children = { Body{} } },
 			initialX = 1, initialY = 0.5, autoFocusOnBecomingVisible = true }
+		return winRef and builtin.Window(react.ref(winRef), params) or builtin.Window(params)
 	end)
 
 	-- Opens the dialog for an industry (the section's button, the probe's

@@ -1731,15 +1731,18 @@ local function fakeDialog()
 			return t
 		end
 	end })
-	-- the node refs: one for the body's useRef (the ComboBox), one for the
-	-- window's useSelfRef; get() gives F.node[ref] (nil: not attached)
+	-- the node refs: the body's useRef (the ComboBox), the wrapper's useRef
+	-- (put on the builtin.Window), the body's useSelfRef (the content); get()
+	-- gives F.node[ref] (nil: not attached). F.selfAsked counts useSelfRef by
+	-- the recipe drawing (the wrapper's read 0 in the game, IWB-2)
 	F.node = {}
+	F.selfAsked = {}
 	local function fakeRef(name)
 		local r = { name = name }
 		function r:get() return F.node[self] end
 		return r
 	end
-	F.busRef, F.winRef = fakeRef("bus"), fakeRef("window")
+	F.busRef, F.winRef, F.contentRef = fakeRef("bus"), fakeRef("window"), fakeRef("content")
 	function F.newState()
 		local st = { v = 0, expired = false }
 		function st:old()
@@ -1752,12 +1755,27 @@ local function fakeDialog()
 		return st
 	end
 	F.state = F.newState()
+	-- a recipe's fn with F.drawing set to its name while it runs (which
+	-- recipe asked a hook)
+	local function drawing(name, fn)
+		return function(...)
+			local prev = F.drawing
+			F.drawing = name
+			local a, b = fn(...)
+			F.drawing = prev
+			return a, b
+		end
+	end
 	local react = {
-		RegisterRecipe = function(name, fn) F[name] = fn; return fn end,
-		RegisterWrapperRecipe = function(name, b, fn) F[name] = fn; return { recipe = name } end,
+		RegisterRecipe = function(name, fn) F[name] = drawing(name, fn); return F[name] end,
+		RegisterWrapperRecipe = function(name, b, fn) F[name] = drawing(name, fn); return { recipe = name } end,
 		useState = function() return F.state end,
-		useRef = function() return F.busRef end,
-		useSelfRef = function() return F.winRef end,
+		useRef = function() return F.drawing == "IwbDialog" and F.winRef or F.busRef end,
+		useSelfRef = function()
+			local k = F.drawing or "?"
+			F.selfAsked[k] = (F.selfAsked[k] or 0) + 1
+			return F.contentRef
+		end,
 		ref = function(r) return { is_react_ref_info = true, data = r } end,
 		onStepTimer = function() end, enqueueJoin = function() end,
 		fireEvent = function(target, name, param)
@@ -2796,44 +2814,46 @@ test("layout.report: fractions times the viewport, the ComboBox inside or over",
 	local layout = require(P .. "layout.lua")
 	-- fractions (getPosition's unit in other mods' reads): times 5120 x 2160
 	local r = layout.report({ viewport = { w = 5120, h = 2160 },
-		window = { x0 = 0.5, y0 = 0.25, x1 = 0.75, y1 = 0.5 }, bus = { x0 = 0.55, y0 = 0.3, x1 = 0.7, y1 = 0.32 },
-		windowSize = { w = 0.25, h = 0.25 }, title = "Worker bus", industryLine = "Industry: X" })
+		content = { x0 = 0.5, y0 = 0.25, x1 = 0.75, y1 = 0.5 }, bus = { x0 = 0.55, y0 = 0.3, x1 = 0.7, y1 = 0.32 },
+		windowSizeRaw = { x = 0.25, y = 0.25 }, title = "Worker bus", industryLine = "Industry: X" })
 	eq(r.unit, "fraction")
-	eq(r.window.x0, 2560)
-	eq(r.window.w, 1280)
-	eq(r.window.h, 540)
-	eq(r.windowSize.w, 1280)
+	eq(r.content.x0, 2560)
+	eq(r.content.w, 1280)
+	eq(r.content.h, 540)
+	eq(r.windowSizeRaw.x, 0.25, "byId.getSize handed on as the game gave it (unit not known, IWB-2)")
+	eq(r.insideOf, "content")
 	eq(r.bus.x1, 0.7 * 5120)
 	eq(r.busInside, true)
 	eq(r.busOver, 0)
 	eq(r.title, "Worker bus")
 	eq(r.industryLine, "Industry: X")
-	eq(#r.missing, 0)
+	eq(#r.missing, 1)
+	eq(r.missing[1], "window", "no window given")
 	-- px as they are; the ComboBox 80 px past the right edge
-	r = layout.report({ viewport = { w = 5120, h = 2160 }, window = { x0 = 2000, y0 = 600, x1 = 2880, y1 = 1200 },
+	r = layout.report({ viewport = { w = 5120, h = 2160 }, content = { x0 = 2000, y0 = 600, x1 = 2880, y1 = 1200 },
 		bus = { x0 = 2300, y0 = 700, x1 = 2960, y1 = 760 } })
 	eq(r.unit, "px")
-	eq(r.window.w, 880)
+	eq(r.content.w, 880)
 	eq(r.busOver, 80)
 	eq(r.busInside, false)
 	-- within SLACK_PX still inside (the rounding of fractions)
-	r = layout.report({ window = { x0 = 2000, y0 = 600, x1 = 2880, y1 = 1200 }, bus = { x0 = 2300, y0 = 700, x1 = 2880.5, y1 = 760 } })
+	r = layout.report({ content = { x0 = 2000, y0 = 600, x1 = 2880, y1 = 1200 }, bus = { x0 = 2300, y0 = 700, x1 = 2880.5, y1 = 760 } })
 	eq(r.busInside, true)
 	eq(r.busOver, 0.5)
 	-- missing parts: no verdict, said which
-	r = layout.report({ viewport = { w = 100, h = 100 }, window = { x0 = 0.1, y0 = 0.1, x1 = 0.5, y1 = 0.5 } })
+	r = layout.report({ viewport = { w = 100, h = 100 }, content = { x0 = 0.1, y0 = 0.1, x1 = 0.5, y1 = 0.5 } })
 	eq(r.busInside, nil)
 	truthy(contains(r.missing, "bus"), "bus missing")
-	truthy(contains(r.missing, "windowSize"), "windowSize missing")
+	truthy(not contains(r.missing, "windowSize"), "byId.getSize is no part of the verdict")
 	-- fractions without a viewport cannot be made px
-	r = layout.report({ window = { x0 = 0.1, y0 = 0.1, x1 = 0.5, y1 = 0.5 } })
-	eq(r.window, nil)
+	r = layout.report({ content = { x0 = 0.1, y0 = 0.1, x1 = 0.5, y1 = 0.5 } })
+	eq(r.content, nil)
 	truthy(contains(r.missing, "viewport"))
 	-- nothing, nil, NaN: no error
 	r = layout.report(nil)
 	eq(r.unit, "none")
-	r = layout.report({ window = { x0 = 0 / 0, y0 = 0, x1 = 1, y1 = 1 } })
-	eq(r.window, nil)
+	r = layout.report({ content = { x0 = 0 / 0, y0 = 0, x1 = 1, y1 = 1 } })
+	eq(r.content, nil)
 	-- same: within half a px, and the texts
 	local a = layout.report({ window = { x0 = 10, y0 = 10, x1 = 890, y1 = 500 }, title = "T" })
 	local b = layout.report({ window = { x0 = 10.3, y0 = 10, x1 = 890, y1 = 500 }, title = "T" })
@@ -2864,7 +2884,7 @@ test("the read port's layout: measured on the bridge's poll, written only when i
 				return { x = gx == 0 and x0 or x1, y = gy == 0 and y0 or y1 }
 			end }
 		end
-		F.node[F.winRef] = node(2000, 600, 2880, 1200)
+		F.node[F.contentRef] = node(2000, 600, 2880, 1200)
 		F.node[F.busRef] = node(2300, 700, 2960, 760)
 		local writes = 0
 		local set = bridge.env.setData
@@ -2874,21 +2894,22 @@ test("the read port's layout: measured on the bridge's poll, written only when i
 		eq(sizeAsked, "iwb-dialog")
 		local L = F.rep.layout
 		truthy(L, "layout in the report")
-		eq(L.window.w, 880)
+		eq(L.content.w, 880)
 		eq(L.bus.x1, 2960)
 		eq(L.busInside, false)
 		eq(L.busOver, 80)
-		eq(L.windowSize.w, 0.12 * 5120)
+		eq(L.windowSizeRaw.x, 0.12, "byId.getSize raw")
+		eq(L.insideOf, "content")
 		eq(L.title, "IWB_TITLE")
 		bridge.poll(F.gameCtx)
 		bridge.poll(F.gameCtx)
 		eq(writes, 1, "nothing changed: no write")
-		-- the window widened: written again
-		F.node[F.winRef] = node(1920, 600, 2960, 1200)
+		-- the content widened: written again
+		F.node[F.contentRef] = node(1920, 600, 2960, 1200)
 		bridge.poll(F.gameCtx)
 		eq(writes, 2)
 		eq(F.rep.layout.busInside, true)
-		eq(F.rep.layout.window.w, 1040)
+		eq(F.rep.layout.content.w, 1040)
 		-- a node that errors: no error out of the poll, the part missing
 		F.node[F.busRef] = { getPosition = function() error("expired") end }
 		bridge.poll(F.gameCtx)
@@ -2911,12 +2932,19 @@ test("test_ext_state_passes_the_layout", function()
 	local proto = require(P .. "proto.lua")
 	saveData[proto.REP_KEY] = { dialog = { open = true, industry = 100 }, dialogs = 1,
 		layout = { unit = "px", window = { x0 = 1, y0 = 2, x1 = 881, y1 = 500, w = 880, h = 498 }, busInside = true,
-			busOver = 0, title = "Worker bus", missing = {} } }
+			busOver = 0, title = "Worker bus", missing = {}, zero = {} } }
 	local res = ext.commands.state.run({ industry = 100 }, probeCtx())
 	truthy(res.layout, "layout in state")
 	eq(res.layout.window.w, 880)
 	eq(res.layout.busInside, true)
 	eq(res.layout.title, "Worker bus")
+	-- the lists marked as arrays (an empty one is [] in the JSON, not {})
+	local ctx = probeCtx()
+	local marked = {}
+	function ctx.array(t) marked[t] = true return t end
+	res = ext.commands.state.run({ industry = 100 }, ctx)
+	truthy(marked[res.layout.missing], "missing as an array")
+	truthy(marked[res.layout.zero], "zero as an array")
 	saveData[proto.REP_KEY] = { dialog = { open = false }, dialogs = 0 }
 	res = ext.commands.state.run({ industry = 100 }, probeCtx())
 	eq(res.layout, nil, "none without a dialog")
@@ -2995,6 +3023,155 @@ test("the layout without a ComboBox (no stop): bus missing, no verdict", functio
 		local L = F.rep.layout
 		eq(L.window.w, 880)
 		truthy(contains(L.missing, "bus"))
+		eq(L.busInside, nil)
+		bridge.env.getData = savedGet
+	end)
+	F.done()
+	if not ok then error(err, 0) end
+end)
+
+------------------------------------------------------------------------
+-- IWB-2 (E-20261209-iwb-width): the window's rect came as 0 at all four
+-- corners (the wrapper recipe's useSelfRef), went into the verdict, and
+-- busInside was false in every case; byId.getSize was about twice the
+-- drawn width
+------------------------------------------------------------------------
+
+test("IWB-2: a rect with no area is missing (and zero), never in the verdict", function()
+	local layout = require(P .. "layout.lua")
+	-- the game's read: the window all 0, the ComboBox read right
+	local r = layout.report({ viewport = { w = 5120, h = 2160 }, window = { x0 = 0, y0 = 0, x1 = 0, y1 = 0 },
+		bus = { x0 = 0.6, y0 = 0.4, x1 = 0.66, y1 = 0.42 }, windowSizeRaw = { x = 0.365, y = 0.222 } })
+	eq(r.window, nil, "a 0 rect is no window")
+	truthy(contains(r.missing, "window"), "the 0 window in missing")
+	truthy(contains(r.zero, "window"), "and named as read with no area")
+	eq(r.busInside, nil, "no verdict without the content")
+	eq(r.busOver, nil)
+	eq(r.insideOf, nil)
+	eq(r.unit, "fraction", "the unit from the read rects only")
+	eq(r.bus.x1, 0.66 * 5120)
+	-- a line (no width) or a flipped rect is no rect either
+	eq(select(2, layout.rect({ x0 = 5, y0 = 1, x1 = 5, y1 = 9 })), "zero")
+	eq(select(2, layout.rect({ x0 = 9, y0 = 1, x1 = 5, y1 = 9 })), "zero")
+	eq(select(2, layout.rect({ x0 = 1, y0 = 9, x1 = 5, y1 = 9 })), "zero")
+	eq(select(2, layout.rect(nil)), "unread")
+	-- the content when the window is 0: judged against it, said so
+	r = layout.report({ viewport = { w = 5120, h = 2160 }, window = { x0 = 0, y0 = 0, x1 = 0, y1 = 0 },
+		content = { x0 = 2000, y0 = 600, x1 = 2860, y1 = 1100 }, bus = { x0 = 2300, y0 = 700, x1 = 2900, y1 = 760 } })
+	eq(r.insideOf, "content")
+	eq(r.busInside, false)
+	eq(r.busOver, 40)
+	-- review: the window's rect may hold its right margin (495 UI px, 990
+	-- screen px): a ComboBox past the content stays past, however wide the
+	-- window reads
+	r = layout.report({ window = { x0 = 1980, y0 = 560, x1 = 2860 + 990, y1 = 1120 },
+		content = { x0 = 2000, y0 = 600, x1 = 2860, y1 = 1100 }, bus = { x0 = 2300, y0 = 700, x1 = 2900, y1 = 760 } })
+	eq(r.insideOf, "content", "the window is reported, never the verdict")
+	eq(r.busInside, false)
+	eq(r.busOver, 40)
+	eq(r.window.w, 1870)
+	eq(#r.zero, 0)
+	-- the window read but no content: no verdict
+	r = layout.report({ window = { x0 = 1980, y0 = 560, x1 = 3850, y1 = 1120 },
+		bus = { x0 = 2300, y0 = 700, x1 = 2900, y1 = 760 } })
+	eq(r.busInside, nil, "no verdict from the window alone")
+	eq(r.insideOf, nil)
+	-- a 0 rect and an unread one differ in zero, so a change is written
+	local a = layout.report({ window = { x0 = 0, y0 = 0, x1 = 0, y1 = 0 } })
+	local b = layout.report({})
+	eq(layout.same(a, b), false, "0 and unread are told apart")
+end)
+
+test("IWB-2: nil and userdata in any part give no error and no verdict", function()
+	local layout = require(P .. "layout.lua")
+	local ud = newproxy and newproxy(true) or io.stdout
+	for _, raw in ipairs({ ud, false, 7, "x", { window = ud, content = ud, bus = ud, viewport = ud, windowSizeRaw = ud },
+		{ window = { x0 = ud, y0 = 0, x1 = 1, y1 = 1 }, bus = { x0 = 0, y0 = 0, x1 = ud, y1 = 1 },
+			viewport = { w = ud, h = 2 }, windowSizeRaw = { x = ud, y = 1 } },
+		{ window = { x0 = nil, y0 = 0, x1 = 1, y1 = 1 }, content = {}, bus = { x0 = 1 / 0, y0 = 0, x1 = 2, y1 = 1 } } }) do
+		local ok, r = pcall(layout.report, raw)
+		truthy(ok, "no error for " .. tostring(raw) .. ": " .. tostring(r))
+		eq(r.busInside, nil)
+		eq(r.window, nil)
+		eq(r.bus, nil)
+		eq(r.windowSizeRaw, nil)
+		truthy(contains(r.missing, "window") and contains(r.missing, "bus"))
+		truthy(layout.same(r, layout.report(raw)), "same with itself")
+	end
+end)
+
+test("IWB-2: the window's ref is on the builtin.Window, the content's is the body's useSelfRef", function()
+	local F = fakeDialog()
+	local ok, err = pcall(function()
+		useWorld(F, basic())
+		F.module.open(F.gameCtx, 100)
+		local win = F.IwbDialog({})
+		eq(win._w, "Window")
+		truthy(win._ref and win._ref.is_react_ref_info, "the Window made with react.ref")
+		eq(win._ref.data, F.winRef)
+		eq(win.id, "iwb-dialog")
+		eq(win.meta.class, "iwb-window")
+		eq(F.selfAsked.IwbDialog, nil, "no useSelfRef in the wrapper (it read 0 in the game)")
+		F.render()
+		truthy((F.selfAsked.IwbDialogBody or 0) >= 1, "the body's own node")
+		eq(F.module.nodes().window, F.winRef)
+		eq(F.module.nodes().content, F.contentRef)
+		eq(F.module.nodes().bus, F.busRef)
+	end)
+	F.done()
+	if not ok then error(err, 0) end
+end)
+
+test("IWB-2: the game's 0 window on the poll: missing; the verdict against the content only", function()
+	local F = dialogWith(basic())
+	local ok, err = pcall(function()
+		local bridge = require(P .. "bridge.lua")
+		local savedGet = bridge.env.getData
+		bridge.env.getData = function() return nil end
+		_G.api.gui.camera = { getSize = function() return { x = 5120, y = 2160 } end }
+		_G.api.gui.byId = { getSize = function() return { x = 0.365, y = 0.222 } end }
+		local function node(x0, y0, x1, y1)
+			return { getPosition = function(_, gx, gy)
+				return { x = gx == 0 and x0 or x1, y = gy == 0 and y0 or y1 }
+			end }
+		end
+		F.module.open(F.gameCtx, 100)
+		F.IwbDialog({})
+		F.render()
+		F.node[F.winRef] = node(0, 0, 0, 0)
+		F.node[F.busRef] = node(2300, 700, 2900, 760)
+		bridge.poll(F.gameCtx)
+		local L = F.rep.layout
+		truthy(contains(L.missing, "window"), "the 0 window missing")
+		truthy(contains(L.zero, "window"))
+		eq(L.busInside, nil, "no false from a 0 window")
+		eq(L.busOver, nil)
+		eq(L.windowSizeRaw.x, 0.365)
+		-- the content read: the verdict against it
+		F.node[F.contentRef] = node(2000, 600, 2960, 1100)
+		bridge.poll(F.gameCtx)
+		L = F.rep.layout
+		eq(L.insideOf, "content")
+		eq(L.busInside, true)
+		eq(L.content.w, 960)
+		-- the window read with its right margin (990 screen px past the
+		-- drawn edge): reported, the verdict still against the content
+		F.node[F.winRef] = node(1980, 560, 2960 + 990, 1120)
+		F.node[F.busRef] = node(2300, 700, 2980, 760)
+		bridge.poll(F.gameCtx)
+		L = F.rep.layout
+		eq(L.insideOf, "content")
+		eq(L.busInside, false, "past the content, though inside the window's rect")
+		eq(L.busOver, 20)
+		eq(L.window.w, 1970)
+		eq(#L.zero, 0)
+		-- getPosition giving userdata-like values without x: no error, missing
+		F.node[F.winRef] = { getPosition = function() return newproxy and newproxy() or io.stdout end }
+		F.node[F.contentRef] = nil
+		local okP = pcall(bridge.poll, F.gameCtx)
+		truthy(okP)
+		L = F.rep.layout
+		truthy(contains(L.missing, "window"))
 		eq(L.busInside, nil)
 		bridge.env.getData = savedGet
 	end)
