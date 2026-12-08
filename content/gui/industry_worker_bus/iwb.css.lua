@@ -38,17 +38,27 @@ function data()
 	-- entity_window.css.lua) with 15 between. So it grows to the left only.
 	-- On a screen under about 1900 UI px wide it reaches the middle again.
 	-- The numbers are sizes.lua's (layout.lua reads the drawn dialog with
-	-- the same ones): a require of the mod's own file from a stylesheet, as
-	-- BHP's bhp.css.lua does for its window's sizes.
-	local Z = require "hummer_industry_worker_bus::/gui/industry_worker_bus/sizes.lua"
-	add("Window!iwb-window", { minSize = { Z.WIN_MIN, -1 }, maxSize = { Z.WIN_MAX, -1 }, anchorPoint = { 1, 0.5 },
+	-- the same ones), required from the stylesheet as BHP's bhp.css.lua
+	-- requires its geometry.lua (pcall there too). That such a require works
+	-- in the stylesheet's state is not on record [推測: BHP's resize
+	-- classes, made only when it works, are drawn]; the e2e reads it (the
+	-- dialog 440..600 wide). Should it fail, the sizes' rules are left out
+	-- (no second copy of the numbers here) and the rest still applies.
+	local okZ, Z = pcall(require, "hummer_industry_worker_bus::/gui/industry_worker_bus/sizes.lua")
+	if not okZ or type(Z) ~= "table" then
+		print("[IWB] iwb.css.lua: sizes.lua not read, the dialog's sizes left out: " .. tostring(Z))
+		Z = nil
+	end
+	if Z then add("Window!iwb-window", { minSize = { Z.WIN_MIN, -1 }, maxSize = { Z.WIN_MAX, -1 }, anchorPoint = { 1, 0.5 },
 		margin = { Z.MARGIN[1], Z.MARGIN[2], Z.MARGIN[3], Z.MARGIN[4] } })
-	add("Window!iwb-window Window::Content", { padding = { Z.PAD, Z.PAD, Z.PAD, Z.PAD } })
+	add("Window!iwb-window Window::Content", { padding = { Z.PAD, Z.PAD, Z.PAD, Z.PAD } }) end
 	add("TextView!iwb-text", { textAutoWrap = true })
 	add("R::Component!iwb-row", { margin = { 4, 0, 4, 0 } })
 	add("R::Component!iwb-row Button", { margin = { 0, 4, 0, 0 } })
-	add("TextView!iwb-label", { minSize = { Z.LABEL, -1 } })
-	add("ComboBox!iwb-bus", { minSize = { Z.BUS_MIN, -1 }, maxSize = { Z.BUS_MAX, -1 } })
+	if Z then
+		add("TextView!iwb-label", { minSize = { Z.LABEL, -1 } })
+		add("ComboBox!iwb-bus", { minSize = { Z.BUS_MIN, -1 }, maxSize = { Z.BUS_MAX, -1 } })
+	end
 	-- the notes and results (text.lua CLASS)
 	add("TextView!iwb-warn", { color = WARNING, textAutoWrap = true })
 	add("TextView!iwb-grey", { color = C.NeutralLight, textAutoWrap = true })

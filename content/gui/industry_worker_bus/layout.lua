@@ -35,7 +35,9 @@
 -- gave it. Here the padding: the content's left edge is the window's plus
 -- the left margin and the padding (sizes.lua), 16 screen px in all four
 -- cases at UI scale 2 [計測]. No scale (no window, no content, a width of
--- 0 or an odd one): no verdict.
+-- 0 or an odd one): no verdict. The padding is a short length: a 1 px
+-- misread of it moves the drawn right edge by about 62 px (495 / 8), so
+-- the read is trusted at UI scale 2 only, the one measured.
 local sizes = require "hummer_industry_worker_bus::/gui/industry_worker_bus/sizes.lua"
 
 local layout = {}
@@ -154,6 +156,7 @@ function layout.report(raw)
 	out.scale = layout.scaleOf(out.window, out.content)
 	if not out.scale then out.missing[#out.missing + 1] = "scale" end
 	out.visible = layout.visibleOf(out.window, out.scale)
+	if out.scale and not out.visible then out.missing[#out.missing + 1] = "visible" end
 	if out.visible and out.bus then
 		local over = out.bus.x1 - (out.visible.x1 - sizes.PAD * out.scale)
 		out.insideOf = "visible"

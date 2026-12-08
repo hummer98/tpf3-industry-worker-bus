@@ -3323,6 +3323,39 @@ test("IWB-2: the margin and padding are the stylesheet's (sizes.lua, one place);
 		content = { x0 = 2016, y0 = 110, x1 = 2800, y1 = 390 } })
 	eq(layout.same(a, b), true)
 	eq(a.visible.w, 880)
+	-- the dialog wider by its left edge: the visible width differs (the
+	-- content's left moves along, so the scale does not)
+	b = layout.report({ window = { x0 = 1900, y0 = 100, x1 = 3870, y1 = 400 },
+		content = { x0 = 1916, y0 = 110, x1 = 2800, y1 = 390 } })
+	b.window.w, b.window.h = a.window.w, a.window.h
+	eq(layout.same(a, b), false, "the visible width is compared")
+	-- the scale alone changed (the content's left moved): written again
+	b = layout.report({ window = { x0 = 2000, y0 = 100, x1 = 3870, y1 = 400 },
+		content = { x0 = 2024, y0 = 110, x1 = 2808, y1 = 390 } })
+	b.visible.w = a.visible.w
+	eq(layout.same(a, b), false, "the scale is compared")
+	-- no visible dialog with a scale: named in missing
+	r = layout.report({ window = { x0 = 2000, y0 = 100, x1 = 2900, y1 = 400 },
+		content = { x0 = 2016, y0 = 110, x1 = 2800, y1 = 390 } })
+	truthy(contains(r.missing, "visible"), "the window narrower than its margins named")
+end)
+
+test("iwb.css.lua: sizes.lua not read: the sizes' rules left out, the rest still made", function()
+	local savedSizes = package.loaded[P .. "sizes.lua"]
+	package.loaded[P .. "sizes.lua"] = nil
+	package.preload[P .. "sizes.lua"] = function() error("no require here") end
+	local savedPrint = print
+	local printed = nil
+	print = function(s) printed = s end
+	local ok, rules = pcall(cssRules)
+	print = savedPrint
+	package.preload[P .. "sizes.lua"] = nil
+	package.loaded[P .. "sizes.lua"] = savedSizes
+	truthy(ok, "no error out of data(): " .. tostring(rules))
+	eq(rules["Window!iwb-window"], nil)
+	eq(rules["ComboBox!iwb-bus"], nil)
+	truthy(rules["TextView!iwb-warn"], "the colours still made")
+	truthy(printed and printed:find("sizes.lua not read", 1, true), "said in the log")
 end)
 
 test("the replace confirmation's title is the dialog's title (no industry)", function()
