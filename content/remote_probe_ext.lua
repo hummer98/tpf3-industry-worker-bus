@@ -104,7 +104,7 @@ local function stateOf(ctx, ev, rep, saved)
 		for _, t in ipairs(s.terminals or {}) do
 			terms[#terms + 1] = { station = t.station, terminal = t.terminal, passengers = t.passengers, modes = arr(ctx, t.modes) }
 		end
-		out.industryStop = { group = s.group, terminals = arr(ctx, terms) }
+		out.industryStop = { group = s.group, terminals = arr(ctx, terms), stations = arr(ctx, s.stations or {}) }
 	end
 	local h = ev.homeStop
 	if h then

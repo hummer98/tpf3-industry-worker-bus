@@ -106,7 +106,9 @@ function pick.industryStop(industry, R)
 				local terms = call(R, "groupTerminals", g)
 				local flat = terminalList(terms)
 				for _, t in ipairs(flat) do
-					if t.passengers then return { group = g, terminals = flat } end
+					-- stations: the group's, for the e2e's window --entity
+					-- (the stop tab opens by a station, docs/e2e.md)
+					if t.passengers then return { group = g, terminals = flat, stations = list(call(R, "groupStations", g)) } end
 				end
 			end
 		end
