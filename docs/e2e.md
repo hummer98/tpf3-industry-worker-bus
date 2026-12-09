@@ -22,7 +22,7 @@ python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus press '{"button": "
 - `open`・`choose`・`press`・`close` は、依頼を `hummer_industry_worker_bus.e2e.req` に書き、ダイアログの側（`bridge.lua`）が 0.25 秒ごとに読んで、**ボタンと同じ関数**（`dialog.lua` → `session.lua`）で実行する。依頼を読むのは、通勤バスのセクションが出ている停留所タブ（産業ウィンドウのタブ）か、ダイアログが開いている間だけ。産業ウィンドウが産業タブのままだと、セクションは描かれず依頼を読まない。5 秒以内にだれも取らなければ、依頼を取り下げてエラーにする（先に `tf3ctl window --entity <産業の乗り場の station>` で停留所タブを開く）。
 - ロードの直後、ダイアログの側が最初に依頼を読むまでは、セーブに残った前の `dialog` が返ることがある（最初の読みで `open: false` に書き直す）。その最初の読みで、セーブに報告が残っている依頼は済んだものとして扱い、もう一度は実行しない。
 - 答えを待っている間にダイアログを閉じて同じ産業で開き直しても、その産業のボタンは答えが返るまで `busy` のまま。結果は開き直したダイアログに出る。
-- `lastResult` は、最後に答えが返った押し（作る・追加・入れ替え）の結果で、ダイアログを閉じたあとも残る（`session.lua` のモジュールの変数。ゲームの Lua の状態が作り直されるまで）。どの産業のものかは `lastResult.industry` で見る。
+- `lastResult` は、最後に答えが返った押し（作る・追加・置き換え）の結果で、ダイアログを閉じたあとも残る（`session.lua` のモジュールの変数。ゲームの Lua の状態が作り直されるまで）。どの産業のものかは `lastResult.industry` で見る。
 
 ## セクションの場所と、停留所タブの開き方
 
@@ -61,7 +61,7 @@ python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus press '{"button": "
 | `result` | `seq`（必須） | reads | 前の命令の報告を seq で読む（答えが `queued` だったとき） |
 | `open` | `industry`（必須） | changes | セクションのボタンと同じ。開いているダイアログは閉じて開き直す（停留所タブを開いておく） |
 | `choose` | `model`・`count`（1〜4）のどちらか・両方 | changes | ComboBox と Segmented Control。`model` は `busChoice.list` にある model id |
-| `press` | `button`: `create`・`add`・`replace` | changes | ボタンを押す。`replace` は確認のダイアログを出し、その「入れ替える」まで押す（確認のダイアログはそこで閉じる。答えの `confirm` に確認の本文・台数・型）。押せないとき `sent: false` と `why`。`create`・`add` は送ったところで `sent: true` を返し、結果は `state` の `lastResult` で見る |
+| `press` | `button`: `create`・`add`・`replace` | changes | ボタンを押す。`replace` は確認のダイアログを出し、その「置き換える」まで押す（確認のダイアログはそこで閉じる。答えの `confirm` に確認の本文・台数・型）。押せないとき `sent: false` と `why`。`create`・`add` は送ったところで `sent: true` を返し、結果は `state` の `lastResult` で見る |
 | `close` | なし | changes | ダイアログの × と同じ |
 
 ## state の欄

@@ -1,4 +1,4 @@
--- Industry Worker Bus: the confirmation of "入れ替える" (IWB spec 7.3),
+-- Industry Worker Bus: the confirmation of "置き換える" (IWB spec 7.3),
 -- copied from Bus & Tram Hub Planner's replace_dialog.lua (BHP spec 3.7). Base's dialog
 -- window (gui/menu/dialog_react_util.tl DialogWindow, as the pause menu's
 -- "Quit Game" asks, pause_menu.tl 22-52) [ソース], opened under its own
@@ -6,7 +6,7 @@
 -- windows, view_manager.tl 336, 401 [ソース]), so closing it leaves other
 -- mods' and base's dialogs of the same recipe alone (removeAllWindows
 -- would close them). Its text is one TextView
--- (no colour). "入れ替える" left, "やめる" right and the one Enter and Esc
+-- (no colour). "置き換える" left, "やめる" right and the one Enter and Esc
 -- press (the first choice that is not secondary takes the focus; base's
 -- pause menu has its "Cancel" so); a click outside closes it (base's
 -- closeOnPressOutside, which calls onClose only) and cancels, as "やめる"
@@ -31,7 +31,7 @@ end
 local current = nil
 
 -- Closes the dialog this module shows (the planner closing or opening
--- again: its "入れ替える" must not act on a window that is gone). windows:
+-- again: its "置き換える" must not act on a window that is gone). windows:
 -- the window api, else the one it was opened on. Nothing when none shown.
 function M.close(windows)
 	local c = current
@@ -43,11 +43,11 @@ function M.close(windows)
 end
 
 -- Opens the dialog d (title, text, ok, cancel) on
--- the window api windows; onOk() runs once when "入れ替える" is pressed,
+-- the window api windows; onOk() runs once when "置き換える" is pressed,
 -- onCancel() whenever the dialog closes without it having run first (a
 -- click outside, "やめる", Esc). Base's DialogWindow calls onClose before
 -- a choice's onClick (dialog_react_util.tl 40-46, 89-94) [ソース], so
--- onCancel also runs just before "入れ替える"'s onOk: the caller keeps
+-- onCancel also runs just before "置き換える"'s onOk: the caller keeps
 -- the question it asked and onOk must not need what onCancel clears.
 -- true when the window went up; false and why when not (no window api,
 -- base's dialog not found, the call failed): the caller says so and
@@ -104,8 +104,8 @@ function M.shown()
 	return current and current.d or nil
 end
 
--- "入れ替える" pressed (the tests): false when no dialog is open
--- "入れ替える" pressed without a click (the remote probe's press, the
+-- "置き換える" pressed (the tests): false when no dialog is open
+-- "置き換える" pressed without a click (the remote probe's press, the
 -- tests): the window is taken down as a click on it would (base's onClose
 -- first), then the choice runs. false when no dialog is open.
 function M.confirm()

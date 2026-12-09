@@ -263,7 +263,7 @@ local function pressAdd(s, deps, onDone)
 end
 
 -- The confirmation of the replace (spec 7.3): { text, n, model,
--- modelName }; the dialog shows it and confirmReplace runs on "入れ替える".
+-- modelName }; the dialog shows it and confirmReplace runs on "置き換える".
 local function askReplace(s, deps)
 	local ex = s.ev.existingLine
 	local b = onSale(s, s.model)
@@ -294,12 +294,12 @@ function M.press(s, which, deps, onDone)
 	return { sent = true }
 end
 
--- "入れ替える" in the confirmation: every bus of the line to the chosen
+-- "置き換える" in the confirmation: every bus of the line to the chosen
 -- model, one after the other, also those of the same model; a refusal
 -- does not stop the rest (spec 7.3, 15.1 the filled points 16, 32). The
 -- count is not used.
 -- confirm: the question as it was asked (base's dialog closes it, and
--- cancelReplace clears s.confirm, before "入れ替える" runs); s.confirm when
+-- cancelReplace clears s.confirm, before "置き換える" runs); s.confirm when
 -- not given.
 function M.confirmReplace(s, deps, onDone, confirm)
 	confirm = confirm or (s and s.confirm)

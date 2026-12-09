@@ -173,8 +173,8 @@ local function build()
 		changed()
 	end
 
-	-- "入れ替える": base's confirmation dialog first (spec 7.3). After
-	-- (when called by the remote probe's press): "入れ替える" pressed too.
+	-- "置き換える": base's confirmation dialog first (spec 7.3). After
+	-- (when called by the remote probe's press): "置き換える" pressed too.
 	local function askReplace(s, alsoConfirm)
 		local r = session.press(s, "replace", deps, afterPress)
 		if not r.asked then return r end
