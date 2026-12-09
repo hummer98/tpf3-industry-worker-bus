@@ -7,6 +7,8 @@ All notable changes to Industry Worker Bus are recorded here. The format follows
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-09
+
 ### Added
 - A "Worker bus" section in the stop tab of the industry window (above other
   mods' station cards) with one button that opens a dialog for that industry.
