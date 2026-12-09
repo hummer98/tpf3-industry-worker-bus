@@ -7,6 +7,8 @@ All notable changes to Auto Commuter Bus Line to Industry are recorded here. The
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-09
+
 ### Changed
 - The mod is now called Auto Commuter Bus Line to Industry (it was Industry
   Worker Bus), so that the title says what it does. Nothing else changed.
