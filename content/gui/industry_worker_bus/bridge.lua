@@ -1,5 +1,5 @@
 -- Industry Worker Bus: the dialog side of the remote probe's commands (spec
--- 11), in react's Lua state. While an industry window shows the section or
+-- 11), in react's Lua state. While a stop tab shows the section or
 -- the dialog is open, hosts poll the requests (proto.REQ_KEY) every POLL
 -- seconds on the main thread (react.enqueueJoin) and run each through the
 -- controller dialog.lua hands over (the functions the buttons call); the
@@ -34,7 +34,8 @@ bridge.env = {
 
 -- controller: { open(gameCtx, industry) -> report, choose(args) -> report,
 -- press(args) -> report, close() -> report, snapshot() -> { dialog,
--- dialogs, view, lastResult } } (dialog.lua)
+-- dialogs, view, lastResult, layout }, measure() -> true when the dialog's
+-- laid-out sizes changed } (dialog.lua)
 local controller = nil
 function bridge.setController(c) controller = c end
 
@@ -49,7 +50,8 @@ function bridge.write()
 		if ok and type(s) == "table" then snap = s end
 	end
 	bridge.env.setData(proto.REP_KEY, { v = proto.VERSION, reports = reports, dialog = snap.dialog or { open = false },
-		dialogs = snap.dialogs or 0, view = snap.view, lastResult = snap.lastResult, wall = bridge.env.wallTime() })
+		dialogs = snap.dialogs or 0, view = snap.view, lastResult = snap.lastResult, layout = snap.layout,
+		wall = bridge.env.wallTime() })
 	pcall(diag.flush)
 end
 
@@ -67,7 +69,7 @@ local function run(req, gameCtx)
 	local a = type(req.args) == "table" and req.args or {}
 	local ok, res, err = pcall(function()
 		if req.op == "open" then
-			if not gameCtx then return nil, "no window container here (open an industry window first)" end
+			if not gameCtx then return nil, "no window container here (open an industry window on its stop tab first)" end
 			return controller.open(gameCtx, tonumber(a.industry))
 		elseif req.op == "choose" then
 			return controller.choose(tonumber(a.model), tonumber(a.count))
@@ -104,6 +106,13 @@ function bridge.poll(gameCtx)
 		if not (controller and controller.snapshot and (controller.snapshot().dialogs or 0) > 0) then
 			pcall(bridge.clearStale)
 		end
+	end
+	-- the dialog's sizes (the read port's layout): written only when they
+	-- changed since the last read (a few times as the dialog opens and
+	-- settles, not on every poll)
+	if controller and controller.measure then
+		local okM, changedM = pcall(controller.measure)
+		if okM and changedM then bridge.write() end
 	end
 	local data = bridge.env.getData(proto.REQ_KEY)
 	if data == nil then return end

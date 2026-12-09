@@ -26,6 +26,7 @@ local function build()
 	local bridge = require(P .. "bridge.lua")
 	local replaceDialog = require(P .. "replace_dialog.lua")
 	local markMod = require(P .. "mark.lua")
+	local layoutMod = require(P .. "layout.lua")
 	local T = text.T
 	local V, H = builtin.type.Orientation.Vertical, builtin.type.Orientation.Horizontal
 
@@ -136,17 +137,53 @@ local function build()
 		return string.format("%d", math.floor(d / 10 + 0.5) * 10)
 	end
 
+	-- the dialog's close (below)
+	local close
+
+	-- The line's window, as base's line manager opens it ("open the line
+	-- window": react.fireEvent(nil, "selectEntity", { entity, stack = true }),
+	-- line_vehicle_mgmt/manager_window.tl 2270-2281 [ソース]). stack: the
+	-- other windows (the industry window) stay. Whether the event works when
+	-- sent from a command's answer (finish runs in the callback) is not on
+	-- record [推測]: the e2e looks (spec 7.1 5). { sent, why }.
+	local function openLineWindow(line)
+		local ok, err = pcall(react.fireEvent, nil, "selectEntity", { entity = line, stack = true })
+		return { sent = ok, line = line, why = not ok and tostring(err) or nil }
+	end
+
+	-- The end of a press (session's onDone): a "路線を作る" that went well
+	-- (session.closesAfter, s.openLine) closes the dialog and then opens the
+	-- new line's window (spec 7.1 5, the user's 「1. A」 2026-12-08); else the
+	-- dialog is drawn again with its result.
+	local function afterPress(s)
+		if s and s.openLine and s == session.current() then
+			local line = s.openLine
+			s.openLine = nil
+			close()
+			local w = openLineWindow(line)
+			local r = session.lastResult()
+			if r then
+				r.closed = true
+				r.lineWindow = w
+			end
+			if not w.sent then read.log("linewindow", "the line window did not open: " .. tostring(w.why)) end
+			changed()
+			return
+		end
+		changed()
+	end
+
 	-- "入れ替える": base's confirmation dialog first (spec 7.3). After
 	-- (when called by the remote probe's press): "入れ替える" pressed too.
 	local function askReplace(s, alsoConfirm)
-		local r = session.press(s, "replace", deps, changed)
+		local r = session.press(s, "replace", deps, afterPress)
 		if not r.asked then return r end
 		local windows = opened and windowsOf(opened.gameCtx)
-		local d = { title = T("IWB_TITLE", { industry = s.industryName or "" }), text = s.confirm.text,
+		local d = { title = T("IWB_TITLE"), text = s.confirm.text,
 			ok = T("IWB_REPLACE_OK"), cancel = T("IWB_REPLACE_CANCEL") }
 		local asked = s.confirm
 		local shown = replaceDialog.open(windows, d, function()
-			session.confirmReplace(s, deps, changed, asked)
+			session.confirmReplace(s, deps, afterPress, asked)
 			changed()
 		end, function()
 			session.cancelReplace(s)
@@ -170,13 +207,82 @@ local function build()
 		local s = session.current()
 		if not s then return { sent = false, why = "closed" } end
 		if which == "replace" then return askReplace(s, alsoConfirm) end
-		local r = session.press(s, which, deps, changed)
+		local r = session.press(s, which, deps, afterPress)
 		changed()
 		return r
 	end
 
+	-- The read port's layout (spec 11, docs/e2e.md): the window's, the
+	-- content's and the ComboBox's node refs, set as they are drawn, and
+	-- what was last measured (written to the report only when it changes).
+	local nodes = {}
+	local measured = nil
+	local WINDOW_SIZE_ID = WINDOW_ID
+
+	-- a node ref's rectangle as the game gives it (getPosition(0, 0) and
+	-- (1, 1)), nil when it cannot be read. An expired ref is not read (as
+	-- BHP's nodeRect; an expired state's old() logged a traceback even in
+	-- pcall, IWB-D)
+	local function rectOf(refWrap)
+		if not refWrap then return nil end
+		local expired = false
+		pcall(function() expired = refWrap.hasExpired ~= nil and refWrap:hasExpired() == true end)
+		if expired then return nil end
+		local ok, r = pcall(function()
+			local n = refWrap:get()
+			if n == nil then return nil end
+			local a, b = n:getPosition(0, 0), n:getPosition(1, 1)
+			return { x0 = a.x, y0 = a.y, x1 = b.x, y1 = b.y }
+		end)
+		return ok and r or nil
+	end
+
+	-- Reads the open dialog's sizes (main thread: the bridge's poll).
+	-- Returns true when they differ from the last read (to be written).
+	local function measure()
+		if not opened then
+			local had = measured ~= nil
+			measured = nil
+			return had
+		end
+		local raw = { window = rectOf(nodes.window), content = rectOf(nodes.content), bus = rectOf(nodes.bus),
+			title = nodes.title, industryLine = nodes.industryLine }
+		pcall(function()
+			local v = api.gui.camera.getSize()
+			raw.viewport = { w = v.x, h = v.y }
+		end)
+		-- as the game gives it, for the kb only (its unit on this window is
+		-- not known, IWB-2; layout.lua judges nothing on it)
+		pcall(function()
+			local v = api.gui.byId.getSize(WINDOW_SIZE_ID)
+			raw.windowSizeRaw = { x = v.x, y = v.y }
+		end)
+		local r = layoutMod.report(raw)
+		if layoutMod.same(r, measured) then return false end
+		measured = r
+		return true
+	end
+
 	local Body = react.RegisterRecipe("IwbDialogBody", function(p)
 		local rev = react.useState(0)
+		-- the ComboBox's node ref for the read port's layout: a hook, so made
+		-- on every draw in the same place; put on the one ComboBox only (one
+		-- ref on two widgets reloaded the UI, tf3_kb gui.md)
+		local busRef = nil
+		if react.useRef and react.ref then
+			local okR, r = pcall(react.useRef, nil)
+			if okR then busRef = r end
+		end
+		nodes.bus = busRef
+		-- the body's own node (its BoxLayout, the window's content) for the
+		-- read port's layout: base reads a content recipe's useSelfRef the
+		-- same way (entity windows' content_card.useShowCalloutOnRight,
+		-- construction.tl 3976). In a plain recipe, not the wrapper: there
+		-- useSelfRef gave 0 (IWB-2)
+		if react.useSelfRef then
+			local okS, r = pcall(react.useSelfRef)
+			nodes.content = okS and r or nil
+		end
 		-- a closed body's state is expired, and its old() then writes a stack
 		-- traceback to the log even inside pcall (IWB-D, E-20261208-iwb-second):
 		-- close() and open() drop this redraw, and an expired one does nothing
@@ -194,6 +300,12 @@ local function build()
 			local children = {}
 			local function add(x) children[#children + 1] = x end
 			local notes = s.notes or {}
+			-- 0. the industry: its name is not in the title (a long one was
+			-- cut there, the user's test play 2026-12-09), so on the first line
+			local industryLine = s.industryName and s.industryName ~= "" and T("IWB_INDUSTRY", { industry = s.industryName })
+				or nil
+			nodes.industryLine = industryLine
+			if industryLine then add(row({ txt(industryLine) })) end
 			if ev.mode == "new" or ev.mode == "existing" then
 				local h = ev.homeStop
 				-- 1. the stop
@@ -209,12 +321,13 @@ local function build()
 							content = txt(T("IWB_BUS_ITEM", { name = b.name, cap = b.capacity })) }
 						if b.model == s.model then value = i end
 					end
-					add(row({ txt(T("IWB_BUS"), "iwb-label, font-scale-body"),
-						builtin.ComboBox{ meta = { class = "iwb-bus" }, items = items, value = value,
-							onValueChange = guard.wrap("bus IwbDialog", function(i)
-								local b = list[i]
-								if b and session.choose(s, b.model, nil) then changed() end
-							end) } }))
+					local params = { meta = { class = "iwb-bus" }, items = items, value = value,
+						onValueChange = guard.wrap("bus IwbDialog", function(i)
+							local b = list[i]
+							if b and session.choose(s, b.model, nil) then changed() end
+						end) }
+					local combo = busRef and builtin.ComboBox(react.ref(busRef), params) or builtin.ComboBox(params)
+					add(row({ txt(T("IWB_BUS"), "iwb-label, font-scale-body"), combo }))
 				else
 					add(row({ txt(T("IWB_BUS"), "iwb-label, font-scale-body"), txt(T("IWB_NO_BUS_MODEL"), text.classOf("IWB_NO_BUS_MODEL") .. ", font-scale-body") }))
 				end
@@ -265,9 +378,10 @@ local function build()
 
 	local Window = nil
 
-	-- Closes the dialog (its ×, the probe's close): the replace question
-	-- and the mark go with it (spec 9). Main thread.
-	local function close()
+	-- Closes the dialog (its ×, the probe's close, a "路線を作る" that went
+	-- well): the replace question and the mark go with it (spec 9). Main
+	-- thread (a click, a join, or a command's answer).
+	close = function()
 		local windows = opened and windowsOf(opened.gameCtx)
 		if windows then
 			replaceDialog.close(windows)
@@ -275,6 +389,8 @@ local function build()
 		end
 		local had = session.close(deps)
 		opened = nil
+		measured = nil
+		nodes = {}
 		changed()
 		-- the body is gone with the window: its redraw must not run again
 		-- (a second guard: redraw's hasExpired check alone keeps old() off)
@@ -283,12 +399,28 @@ local function build()
 	end
 
 	Window = react.RegisterWrapperRecipe("IwbDialog", builtin.Window, function(p)
-		local s = session.current()
+		-- the window's own node for the read port's layout: a ref put on the
+		-- builtin.Window itself, as on the ComboBox (react.lua makes the node
+		-- ref of the widget it is handed to, 303-339). The wrapper's
+		-- useSelfRef read (0, 0) for every corner (IWB-2 [計測]). A hook, so
+		-- made on every draw; guarded: no read is worth the window
+		local winRef = nil
+		if react.useRef and react.ref then
+			local okR, r = pcall(react.useRef, nil)
+			if okR then winRef = r end
+		end
+		nodes.window = winRef
 		local onClose = guard.wrap("close IwbDialog", close)
-		return builtin.Window{ meta = { class = "iwb-window" }, id = WINDOW_ID,
-			title = T("IWB_TITLE", { industry = s and s.industryName or "" }), closable = true, movable = true,
+		-- the title without the industry's name (on the body's first line):
+		-- with it a long name was cut at 440, and a window grown to 600
+		-- would still cut a long English one (spec 4.1)
+		local title = T("IWB_TITLE")
+		nodes.title = title
+		local params = { meta = { class = "iwb-window" }, id = WINDOW_ID,
+			title = title, closable = true, movable = true,
 			onClose = onClose, content = builtin.BoxLayout{ orientation = V, children = { Body{} } },
 			initialX = 1, initialY = 0.5, autoFocusOnBecomingVisible = true }
+		return winRef and builtin.Window(react.ref(winRef), params) or builtin.Window(params)
 	end)
 
 	-- Opens the dialog for an industry (the section's button, the probe's
@@ -299,6 +431,10 @@ local function build()
 		-- the old body's redraw goes before its window does (IWB-D); the new
 		-- body sets its own when it is drawn
 		redraw = function() end
+		-- the old window's nodes go with it (the new body and window set
+		-- their own when drawn), so the poll does not read them meanwhile
+		nodes = {}
+		measured = nil
 		windows.removeAllWindows(Window)
 		replaceDialog.close(windows)
 		deps.isEditor = editor()
@@ -347,12 +483,16 @@ local function build()
 		end,
 		snapshot = function()
 			local s = session.current()
+			-- lastResult from the session, not the dialog: kept after the
+			-- dialog closed (a "路線を作る" that went well closes it)
 			return { dialog = session.report(s), dialogs = session.count(), view = s and s.view or nil,
-				lastResult = s and s.lastResult or nil }
+				lastResult = session.lastResult(), layout = measured }
 		end,
+		measure = measure,
 	})
 
-	return { open = open, close = close, Window = Window, view = view, deps = deps, mark = MARK }
+	return { open = open, close = close, Window = Window, view = view, deps = deps, mark = MARK, measure = measure,
+		nodes = function() return nodes end }
 end
 
 local module = nil

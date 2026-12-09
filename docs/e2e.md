@@ -7,6 +7,8 @@ remote_probe（hummer_remote_probe）の拡張として、`content/remote_probe_
 ```
 python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus                                  # 命令の一覧
 python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus state '{"industry": 15769}' --read-only
+python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus state '{"group": 15782}' --read-only
+python3 tf3ctl.py --owner bhp window --entity 15770     # 産業の乗り場の station で、産業ウィンドウを停留所タブで開く（下の「停留所タブの開き方」）
 python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus open '{"industry": 15769}'
 python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus choose '{"count": 3}'
 python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus press '{"button": "create"}'
@@ -17,27 +19,57 @@ python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus press '{"button": "
 - remote_probe は拡張の命令を GUI スクリプトの Lua の状態で走らせる。ダイアログは react の Lua の状態にあり、そこからは届かない。
 - `state` は、ダイアログが開くときと同じ判定（`pick.lua`、純粋な Lua）を、その場でゲームを読んで回す（`game_read.lua`）。**ダイアログを開いていなくても、ゲームを変える命令を先に送らなくても読める**（D-20261130-15）。ユーザーのゲームでも `--read-only` で使える。
 - ダイアログだけが知っている値（`dialog`・`dialogs`・`view`・`lastResult`）は、ダイアログの側が GUI save data の `hummer_industry_worker_bus.e2e.rep` に書いたものを返す。ダイアログの側が書くのは、開く・選ぶ・押す・答えが返る・閉じる、のときだけ（毎フレームは書かない）。
-- `open`・`choose`・`press`・`close` は、依頼を `hummer_industry_worker_bus.e2e.req` に書き、ダイアログの側（`bridge.lua`）が 0.25 秒ごとに読んで、**ボタンと同じ関数**（`dialog.lua` → `session.lua`）で実行する。依頼を読むのは、通勤バスのセクションのある産業ウィンドウか、ダイアログが開いている間だけ。5 秒以内にだれも取らなければ、依頼を取り下げてエラーにする（先に `tf3ctl window` などで産業ウィンドウを開く）。
+- `open`・`choose`・`press`・`close` は、依頼を `hummer_industry_worker_bus.e2e.req` に書き、ダイアログの側（`bridge.lua`）が 0.25 秒ごとに読んで、**ボタンと同じ関数**（`dialog.lua` → `session.lua`）で実行する。依頼を読むのは、通勤バスのセクションが出ている停留所タブ（産業ウィンドウのタブ）か、ダイアログが開いている間だけ。産業ウィンドウが産業タブのままだと、セクションは描かれず依頼を読まない。5 秒以内にだれも取らなければ、依頼を取り下げてエラーにする（先に `tf3ctl window --entity <産業の乗り場の station>` で停留所タブを開く）。
 - ロードの直後、ダイアログの側が最初に依頼を読むまでは、セーブに残った前の `dialog` が返ることがある（最初の読みで `open: false` に書き直す）。その最初の読みで、セーブに報告が残っている依頼は済んだものとして扱い、もう一度は実行しない。
-- 答えを待っている間にダイアログを閉じて同じ産業で開き直しても、その産業のボタンは答えが返るまで `busy` のまま。結果は開き直したダイアログの `lastResult` に入る。
+- 答えを待っている間にダイアログを閉じて同じ産業で開き直しても、その産業のボタンは答えが返るまで `busy` のまま。結果は開き直したダイアログに出る。
+- `lastResult` は、最後に答えが返った押し（作る・追加・入れ替え）の結果で、ダイアログを閉じたあとも残る（`session.lua` のモジュールの変数。ゲームの Lua の状態が作り直されるまで）。どの産業のものかは `lastResult.industry` で見る。
+
+## セクションの場所と、停留所タブの開き方
+
+- セクション「通勤バス」は、産業ウィンドウの**停留所タブ**に出る（`content/gui/iwb_stop_card.res.lua`、`::StationGroupEowExtensionPoint`、order 40 = IPD の 50・AAT の 90 より上）。停留所タブの中身はバニラの駅ウィンドウと同じ StationGroupWindowContent で、町の停留所の駅ウィンドウにも同じ拡張点が出る。セクションは、その駅グループが産業の乗り場（`pick.industryStop` が返す駅グループ）のときだけ描く。判定は `pick.stopButton`（駅グループ → `STATION_GROUP.stations` → `getConstructionEntityForStation` → construction の subconstructions のうち INDUSTRY を持つもの → その産業の乗り場がこの駅グループか → `pick.button` の条件）。他社の停留所（`ownershipState` が `Foreign`）では condition で出さない。
+- 停留所タブを開くには、**産業の乗り場の station**（駅グループではない）の entity で `tf3ctl window --entity <station>` を送る【ソース、未計測】。読み筋: remote_probe の `window` は `react.fireEvent(nil, "selectEntity", {entity, stack = false})` を送る → `view_manager_util.wouldCreateView` は SUBCONSTRUCTION を持つ entity に `(産業, …, true, station)` を返す（view_manager_util.tl 262〜269。産業の construction からは INDUSTRY の subconstruction が選ばれる、同 160〜163）→ `replacedEntity = station` が `ConstructionWindow` の `initialSubconstruction` になり、そのタブで開く（make_entity_window.tl 415〜442・184〜198）。産業ウィンドウがもう開いているときは、`openEntityEntry` の `replacedEntity` でタブが替わる（make_entity_window.tl 217〜220）。station が SUBCONSTRUCTION を持つかは、ゲームで見ていない。
+- station が SUBCONSTRUCTION を持たなかったときは、`wouldCreateView` が駅グループを返し（view_manager_util.tl 276〜278）、産業ウィンドウでなく単独の駅ウィンドウが開く、と読める【ソース、未計測】。その駅ウィンドウにもセクションは出る（同じ StationGroupWindowContent）ので、判定と `open` の受け口の確認には使える。ただし frame は「産業ウィンドウの停留所タブ」の絵にならない（ウィンドウの題とタブの有無で見分ける）。
+- 駅グループの entity で `selectEntity` を送ると、`wouldCreateView` が駅グループの最初の station の construction を返し（view_manager_util.tl 199〜214）、産業ウィンドウが**産業タブ**で開く【ソース】。駅ウィンドウは開かないので、こちらは停留所タブの代わりにならない。
+- 開けなかったら、`state '{"group": G}'` の `stopSection` で判定だけを読み、絵はユーザーの手動ゲーム内確認に回す（タブはクリックが要り、tf3ctl はクリックを送らない）。
+
+## 「路線を作る」のあと
+
+- 路線ができて、頼んだ台数を全部買えたとき（`lastResult` の `action` が `create`・`why` が無し・`line` がある・`bought` = `wanted`）だけ、ダイアログを閉じ（`close()`、印も消える）、続けて作った路線の路線ウィンドウを `react.fireEvent(nil, "selectEntity", {entity = line, stack = true})` で開く（バニラの路線管理の「路線ウィンドウを開く」と同じ、manager_window.tl 2270〜2281）。`stack = true` なので産業ウィンドウは残る。
+- 失敗（`nodepot`・`refused`・`notime`・`noterminal`・`linecreate`）と、買えた台数が足りないときは、ダイアログを残して理由を出す（今までどおり）。
+- これはコマンドの答えの callback の中で走る。そこから送った `selectEntity` で路線ウィンドウが開くかは記録が無い【推測】ので、e2e で見る: `lastResult.closed`（閉じたら true）、`lastResult.lineWindow`（`sent`: fireEvent がエラーなく返ったか・`line`・`why`: エラーの文）。`sent: true` でも開いたとは限らない。開いたかは frame で見る。閉じる（`removeAllWindows`・確認のダイアログ・`removeZone`）も同じ callback の中で走る（これまで callback でしていたのは作り直しと bridge の書き込みだけ）ので、ダイアログが消えたかも frame で見る。どちらかが効かなければ、次の手は、閉じると開くをまとめて 1 つの `react.enqueueJoin` に入れる形。
+- 答えが返る前にダイアログを閉じていたときは、閉じも開きもしない（`lastResult.closed` は無し）。ただし、閉じたあと同じ産業のダイアログを開き直していたら、結果はその開き直したダイアログに入り（上の「しくみ」）、そのダイアログを閉じて路線ウィンドウを開く。別の産業のダイアログが開いていれば、そのダイアログはそのまま。
+
+## ダイアログの大きさ（layout）
+
+- ダイアログの幅は、中身に合わせて 440〜600 UI px（`iwb.css.lua` の `Window!iwb-window` の minSize・maxSize）。右の端で置く（anchorPoint {1, 0.5}）ので、広がるのは左だけ。バスの ComboBox は最大 484 UI px（600 − padding 8×2 − 見出し 90 − 間 10）で、それより長い車両名は ComboBox の中で切れる。題は「通勤バス」だけで、産業の名前は本文の 1 行目（`IWB_INDUSTRY`）。
+- `state` の `layout` は、ダイアログの側が測った値。測るのは、依頼を読む 0.25 秒ごとの poll（停留所タブのセクションか、ダイアログが出ている間）で、大きさ（幅・高さ・`visible.w`・`scale`）・`busInside`・文が前と違ったときだけ GUI save data に書く（開いて落ち着くまでの数回。位置は比べないので、ダイアログを動かしても書かない。書いた値の位置は、その時点のもの）。閉じると消える。ゲームを変える命令を先に送らなくても、`state … --read-only` で読める。
+- 欄: `unit`（`fraction` = 読んだ四角の値が画面の割合だったので viewport を掛けた・`px` = そのまま・`none`。読めた四角だけで決める）、`viewport`（`api.gui.camera.getSize`、画面 px）、`window`（`builtin.Window` そのものに `react.ref` で付けた node ref の `getPosition(0,0)`・`(1,1)` から。`x0`・`y0`・`x1`・`y1`・`w`・`h`、画面 px。margin を含む。下）、`content`（本文のレシピ（IwbDialogBody）の `useSelfRef`、ウィンドウの中身の BoxLayout。`window` と同じ形。記録だけで、判定には使わない。下）、`bus`（ComboBox の node ref から、同じ形）、`scale`（UI 倍率 = 画面 px ÷ UI px。`(content.x0 − window.x0) ÷ (左の margin + padding)`。数は sizes.lua（iwb.css.lua と同じ定数）。`window` か `content` が無い、または 0.5〜4 の外なら無し）、`visible`（見えるダイアログの左右: `x0` = `window.x0` + 左の margin × `scale`、`x1` = `window.x1` − 右の margin（495 UI px）× `scale`、`w`。画面 px）、`busInside`（ComboBox の右の端 `bus.x1` が、`visible.x1` − padding（8 UI px × `scale`）から 1 px 以内か。`visible`（= `window` と `scale`）か `bus` が無ければ、欄ごと無し = 決めない）、`insideOf`（`busInside` を決めた四角。いまは `visible` だけ）、`busOver`（はみ出した画面 px、収まっていれば 0。`busInside` と同じ条件で無し）、`windowSizeRaw`（`api.gui.byId.getSize("iwb-dialog")` の `x`・`y` を、ゲームが返したまま。換算せず、判定にも使わない。下）、`title`（題の文）、`industryLine`（本文の 1 行目の文）、`missing[]`（読めなかったもの: `window`・`content`・`bus`・`viewport`・`scale`・`visible`（`scale` は読めたが、`window` が margin より狭い）。`window` か `content` が無いときは `scale` も出る。幅か高さが 0 以下の四角も、読めなかったものとしてここに出す）、`zero[]`（読めたが幅か高さが 0 以下だった四角。`missing` にも出る）。
+- UI px にするには、画面 px を UI 倍率で割る（ユーザーの画面 5120×2160 では 2【計測、tf3_kb】）。
+- 2cf2102 までは `window` を wrapper のレシピ（IwbDialog）の `useSelfRef` で読んでいたが、ゲームでは四隅とも 0 を返し、0 の四角で `busInside` が false になっていた（BUG.md IWB-2【計測】E-20261209-iwb-width）。いまの `window` の付け方（`builtin.Window(react.ref(r), …)`）は、ComboBox で値が絵と合った付け方と同じ（react.lua 303〜339 で、渡した部品そのものの node ref を作る【ソース】）だが、Window に付けてゲームで読んだ記録はまだ無い。バニラにも Window に ref を付けた例は無い【ソース】。node ref の四角は部品の margin を含んだ記録があり（tf3_kb gui.md、R::Component【計測】）、このダイアログの右の margin は 495 UI px（iwb.css.lua）なので、`window` の右の端は見える右の端より約 990 画面 px 右になる見込み【推測】。そのため c56b944 では `window` を記録だけにして、`busInside` を `content` で決めた。`content` は、バニラが entity ウィンドウの中身のレシピの `useSelfRef` を `getPosition` で読む形（content_card.tl 183〜188、construction.tl 3976【ソース】）で、Window::Content の padding の内側。中身の BoxLayout がはみ出した子に合わせて広がるなら、`busInside` は甘くなる（記録が無い【推測】）ので、`content.x1` を frame のダイアログの右の端（padding 8 UI px の内側）と並べて見る。
+- E-20261209-iwb-layout（~/tf3_research/aom_e2e_20261209_iwb_layout/README.md【計測】、ja・en × 字 SMALL・LARGE）で、`window` は margin を含む四角だった（`x0` = 見える左の端、`x1` = 画面の右の端 = 見える右の端 + 約 990 画面 px）。`content` は中身でいちばん広い子の幅で、Window が minSize 440 で広がった分を含まない（SMALL では 390 UI px）。SMALL ではバスの行がいちばん広く、`content.x1` = `bus.x1` で、`content` との比べは定義から「内側」になり、はみ出しを見分けられなかった（BUG.md IWB-2）。いまは `visible`（`window` から margin を引いた四角）の内側と比べる。その 4 場合の値では、`scale` 2・`visible.x1` 4130（frame で読んだ右の端は 4128）・8 回とも `busInside` true になる（単体テスト）。`content.x0 − window.x0` は 4 場合とも 16 画面 px で、`scale` はそこから読む（BHP が UI 倍率を「測った長さ ÷ CSS の UI px」で読むのと同じ形、e2e_bridge.lua `uiScale`）。ダイアログを動かしたときも margin が四角に入ったままかは、記録が無い【推測: 入ったまま】。入らなくなるなら `visible.x1` が約 990 画面 px 左にずれ、必ず「はみ出し」と出るので、動かしたあとの `busInside` は使わない（e2e は動かさない）。`scale` は padding（8 UI px）という短い長さから読むので、1 画面 px の読み違いで `visible.x1` は約 62 画面 px 動く。計測したのは UI 倍率 2 だけで、ほかの倍率で `busInside` を合否に使うときは、frame のダイアログの右の端と `visible.x1` を並べて見る。
+- `windowSize`（2cf2102 まで。割合とみなして viewport を掛けた値）は消した: 4 つの場合すべてで、frame で読んだダイアログの幅に約 996 画面 px を足した値だった（字・言語で絵の幅が変わると同じだけ動き、バスを替えて絵の幅が変わらなかったときは動かなかった。IWB-2 の表からの計算【計測】）。右の margin 495 UI px（990 画面 px）を含む割合と読むと合う【推測】が、確定していない。代わりに、生の値を `windowSizeRaw` に出す（TF3ナレッジの食い違いを決めるための材料。判定には使わない）。
+- 測るのは**閉じた** ComboBox の四角だけ。開いた項目の一覧（ポップアップ）の幅は、ComboBox の maxSize に従うかも含めて記録が無く【推測】、`layout` では見ない（tf3ctl はクリックを送らないので、一覧は e2e で開けない）。
+- 読み方の例（e2e 9）: 長い名前のバスを選んだダイアログで、`layout.busInside` が true（`insideOf` が `visible`）、frame のダイアログの幅が 440 以上 600 以下、`layout.title` が「通勤バス」/「Worker bus」。
 
 ## 命令の一覧
 
 | 命令 | 引数 | 札 | すること |
 |---|---|---|---|
-| `state` | `industry`（必須） | reads | 産業のダイアログが決めること（下の欄）。ダイアログは要らない |
+| `state` | `industry` か `group` のどちらか | reads | 産業のダイアログが決めること（下の欄）。`group` なら、その駅グループの停留所タブの判定（`stopSection`）も。ダイアログは要らない |
 | `saved` | なし | reads | セーブの記録（産業 → この MOD が作った路線）。`lines` の鍵は産業の id の文字列 |
 | `errors` | なし | reads | ダイアログの側が捕まえたエラー（新しい 10 件） |
 | `result` | `seq`（必須） | reads | 前の命令の報告を seq で読む（答えが `queued` だったとき） |
-| `open` | `industry`（必須） | changes | セクションのボタンと同じ。開いているダイアログは閉じて開き直す |
+| `open` | `industry`（必須） | changes | セクションのボタンと同じ。開いているダイアログは閉じて開き直す（停留所タブを開いておく） |
 | `choose` | `model`・`count`（1〜4）のどちらか・両方 | changes | ComboBox と Segmented Control。`model` は `busChoice.list` にある model id |
 | `press` | `button`: `create`・`add`・`replace` | changes | ボタンを押す。`replace` は確認のダイアログを出し、その「入れ替える」まで押す（確認のダイアログはそこで閉じる。答えの `confirm` に確認の本文・台数・型）。押せないとき `sent: false` と `why`。`create`・`add` は送ったところで `sent: true` を返し、結果は `state` の `lastResult` で見る |
 | `close` | なし | changes | ダイアログの × と同じ |
 
 ## state の欄
 
-- `button`: `shown`、`why`（`editor`・`nobus`・`noworkplace`）。`noworkplace` は PERSON_CAPACITY が無いか capacity 0（バニラの `addWorkplaces` と同じ）。ウィンドウのセクションは、ほかに他社の産業（`ownershipState` が `Foreign`）でも出さない。地図エディタは `api.gui.game.isMapEditor()` で見分ける（`state` もセクションの join も。`why` は `editor`）。
-- `industryStop`: `group`（駅グループ）、`terminals[]`（`station`・`terminal` は 0 起点、`passengers`、`modes` = TransportMode の値）。
+- 引数は `industry` か `group`（駅グループ）のどちらか 1 つ。両方・どちらも無しはエラー。
+- `stopSection`（`group` で聞いたときだけ）: `group`・`shown`（その駅グループの停留所タブにセクションが出るか。セクションの join と同じ `pick.stopButton`）・`why`（`editor`・`nogroup` = 駅グループの station が読めない・`nocon` = どの station も construction に属さない（町の道路の停留所）・`noindustry` = construction に産業が無い（町のバスの駅）・`otherstop` = 産業はあるが、その産業の乗り場は別の駅グループ・ほかは `button.why` と同じ）・`industry`（見つかった産業）。産業が見つからなければ、ほかの欄は `dialog`・`dialogs`・`lastResult` だけを返す。見つかれば、その産業を `industry` で聞いたときと同じ欄も返す。`ownershipState` は condition で見るので、ここには出ない。
+- `button`: `shown`、`why`（`editor`・`nobus`・`noworkplace`）。`noworkplace` は PERSON_CAPACITY が無いか capacity 0（バニラの `addWorkplaces` と同じ）。地図エディタは `api.gui.game.isMapEditor()` で見分ける（`state` もセクションの join も。`why` は `editor`）。
+- `industryStop`: `group`（駅グループ）、`stations[]`（その駅グループの station の entity。停留所タブを `window --entity` で開くのに使う）、`terminals[]`（`station`・`terminal` は 0 起点、`passengers`、`modes` = TransportMode の値）。
 - `mode`: `new`（路線が無い）・`existing`（4.4 の路線がある）・`nostop`（住人のいるバス停が無い）。`button.shown` が false なら無い。
 - `homeStop`: `group`・`name`・`residents`・`dist`（産業からの直線、m）・`path`（`ok`・`unknown`。路線があるときは `line`）・`pos`（`x`・`y`・`z`）・`fromLine`（路線の停留所を出したとき true）・`arrives`（`there`・`back`。経路の最後の edge の端に、行き先の node があったか: `true`＝あった、`false`＝端は読めたが無かった、無し＝読めない（edge の端の node が 1 つも読めないときも）・経路が無い。`there`・`back` が両方とも無しなら `arrives` そのものが無い。`false` も今は `unknown` 扱い）。
 - `candidates[]`: 近い順。`group`・`name`・`dist`・`residents`・`excluded`（`noresidents`・`noroad`・`notchecked`、選ばれたもの・それより遠いものは無し）。選ばれた停留所より遠い候補の `residents` は数えていない（無し）。`checked`: 経路を調べた候補の数。路線があるときは無い（5 章の探索をしない）。
@@ -48,7 +80,7 @@ python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus press '{"button": "
 - `errors[]`: 読めなかったもの（`LandUseType.RESIDENTIAL not read`・`residents not read`・`the industry's position not read`・`age of vehicle … not read` など）。
 - `ms`: 判定にかかった時間（`api.type.Clock` を 1 つ作り、その読みの差）。100 ms を超えたら `[IWB]` の行を 1 回ログに出す。
 - `saved`: その産業の記録の路線（いまも路線のときだけ）。
-- ダイアログの側から: `dialog`（`open`・`industry`・`mode`・`model`・`count`・`busy`・`confirm`（`text`・`n`・`model`）・`stopGroup`・`stopName`・`residents`・`dist`・`busStep`・`line`・`notes[]`・`result`（結果の行のキー））、`dialogs`（開いている数、0 か 1）、`view`（`camera`: `sent`・`read`・`error`、`mark`: `how`（`zone` = setZoneCircle の円、`points` = debug.draw の点の輪。`dialog.lua` の `MARK.how` で切り替える。初めは `zone`）・`drawn`・`center`（x・y）・`radius`（円・輪の半径 m）・`key`（zone のとき。`hummer_iwb_mark`）・`layer`・`points`（points のとき。層と描いた点の数）・`why`、`cameraNow`: いま読んだカメラの x・y）、`lastResult`（`action`・`line`・`bought`・`wanted`・`replaced`・`refused`・`why`・`error`・`vehicles[]`・`model`）。
+- ダイアログの側から: `dialog`（`open`・`industry`・`mode`・`model`・`count`・`busy`・`confirm`（`text`・`n`・`model`）・`stopGroup`・`stopName`・`residents`・`dist`・`busStep`・`line`・`notes[]`・`result`（結果の行のキー））、`dialogs`（開いている数、0 か 1）、`view`（`camera`: `sent`・`read`・`error`、`mark`: `how`（`zone` = setZoneCircle の円、`points` = debug.draw の点の輪。`dialog.lua` の `MARK.how` で切り替える。初めは `zone`）・`drawn`・`center`（x・y）・`radius`（円・輪の半径 m）・`key`（zone のとき。`hummer_iwb_mark`）・`layer`・`points`（points のとき。層と描いた点の数）・`why`、`cameraNow`: いま読んだカメラの x・y）、`lastResult`（`action`・`industry`・`line`・`bought`・`wanted`・`replaced`・`refused`・`why`・`error`・`vehicles[]`・`model`、作ったあとに閉じたとき `closed`・`lineWindow`（`sent`・`line`・`why`）。ダイアログを閉じたあとも残る）、`layout`（ダイアログが開いている間だけ。下の「ダイアログの大きさ（layout）」）。
 
 ## 最初に読むもの（仕様 14 章。ゲームが要る）
 
@@ -60,3 +92,6 @@ python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus press '{"button": "
 4. S1（印）: `open` のあと `state` の `view.mark`（`how`・`drawn`・`key`・`center`・`radius`・`why`）を読み、4 秒待って frame を 2 回撮り、2 枚目の画面の中央に、停留所を囲む半透明の青い円（`how` が `zone`。`api.gui.mission.setZoneCircle`、半径はカメラの距離の 4 %、25〜200 m）が見えるか。ダイアログは画面の中央でなく、産業ウィンドウのすぐ左（右端から 495 UI px 空けて、縦は中央）に出て、印に重ならないか。`close` のあとの frame で円が消えるか（`removeZone`）。保存して読み直したあと、円が残らないか。円が見えなければ、`dialog.lua` の `MARK.how` を `points`（`mark.lua` の点の輪、層 1）に替えて同じことを見る。
 5. 作成のあと、バスを買えなかったとき（車庫の無い地図で `press create`）: `state` の `mode` が `existing`、`existingLine.saved` が true、`buttons.create.shown` が false（同じ産業で 2 本目を作れない）。作った直後の路線が `getLinesForStationGroup` にまだ出ていなくても、記録の路線の停車に産業の乗り場があれば `existing` になる作り。
 6. 重さ: 町と停留所の多い大きな地図で `state` の `ms` を読む（候補の住人の数え方と経路探索 最大 10 × 2 回の分）。10 個の上限（`pick.MAX_PATH_CHECKS`）は、この値を見て決める。
+7. 停留所タブ（2026-12-08 のテストプレイの問 2 = A）: `window --entity <産業の乗り場の station>` のあと frame を撮り、産業ウィンドウが停留所タブで開き、タブの中の通知の下・待合室とターミナルの一覧の上（IPD・AAT のカードより上）に「通勤バス」のセクションとボタンが出るか。産業タブにはセクションが無いか（`window --entity <産業>` の frame）。町の停留所の駅ウィンドウ（`window --entity <町の停留所の station>`）に出ないか。読む値: `state '{"group": <産業の駅グループ>}'` の `stopSection.shown` が true・`industry` が産業、`state '{"group": <町の停留所の駅グループ>}'` の `stopSection.shown` が false。
+8. 作成のあと（問 1 = A）: 車庫のある地図で `open` → `press create`（台数 1）→ 2 秒おいて `state` の `dialog.open` が false・`dialogs` が 0・`lastResult` の `line`・`bought` = `wanted`・`closed` が true・`lineWindow.sent`。frame で、IWB のダイアログが消え、作った路線の路線ウィンドウが開き、産業ウィンドウも残っているか。路線ウィンドウが出なければ、callback の中からの `selectEntity` が効いていない（次の手は join に回してから送る形）。車庫の無い地図（または台数 4 で一部が断られる）では、ダイアログが残り、理由の行が出て、路線ウィンドウは開かないか。
+9. ダイアログの幅（2026-12-09 のテストプレイ、「窓サイズはdynamicにできないんでしたっけ」「作ってみて」）: 長い名前のバス（例「ザウアー・トゥッシャー（10人）」）が売られているセーブで、`open` → `choose '{"model": <長い名前の model>}'` → 1 秒おいて `state … --read-only` の `layout` を読む。合格: `busInside` が true・`insideOf` が `visible`（`missing` に `window`・`content`・`bus`・`scale` のどれかが出ていたら、判定できないので不合格ではなく new-bug）、ウィンドウの幅は frame で読み、440〜600 UI px（`visible.w` ÷ `scale` が frame の幅と ±3 UI px で合うかも見る。`content.w` と `window.w` は記録する）、`title` が「通勤バス」（en は「Worker bus」）、`industryLine` が「産業: <産業の名前>」。短い名前のバスに `choose` し直して、幅が 440 に戻るか（戻らなくても不合格にはしない。記録する）。frame で、ComboBox がダイアログの右の端を越えていないか・ダイアログが産業ウィンドウに重なっていないか・題が切れていないか。ja と en、字の大（`--lang`、字の大きさの設定）で 1 回ずつ。iwb.css.lua は sizes.lua を require して大きさの規則を作る（スタイルシートの状態で require が通る記録は無い）。frame でダイアログの幅が 440〜600、長い名前のバスで ComboBox が 600 − 8×2 − 90 − 10 = 492 UI px で止まっていれば通っている。stdout に `[IWB] iwb.css.lua: sizes.lua not read` が出ていたら new-bug。開いた一覧のはみ出しは、この e2e の外（手動ゲーム内確認でユーザーに一覧を開いてもらう）。ComboBox の maxSize が効かず `busInside` が false なら、ComboBox の中の字（項目の TextView）にも maxSize を付ける形を次に試す。

@@ -131,6 +131,34 @@ function read.constructionStations(con)
 	return out
 end
 
+-- The construction a station belongs to, as base's station window asks
+-- (entity_window/station_group/station_group.tl 1321) [ソース]; nil for a
+-- station of none (a town's street stop: -1 [推測]).
+function read.constructionOfStation(station)
+	local ok, con = pcall(api.engine.system.streetConnectorSystem.getConstructionEntityForStation, station)
+	if ok and type(con) == "number" and con >= 0 then return con end
+	return nil
+end
+
+-- The subconstructions of a construction (CONSTRUCTION.subconstructions,
+-- which base's ConstructionWindow makes its tabs of, make_entity_window.tl
+-- 137) [ソース].
+function read.constructionSubs(con)
+	local c = read.comp(con, "CONSTRUCTION")
+	if not c then return {} end
+	local out = {}
+	pcall(function()
+		for _, e in ipairs(toList(c.subconstructions)) do out[#out + 1] = e end
+	end)
+	return out
+end
+
+-- Whether an entity is an industry (has the INDUSTRY component, as base's
+-- tab names tell it, make_entity_window.tl 54) [ソース].
+function read.isIndustry(entity)
+	return read.comp(entity, "INDUSTRY") ~= nil
+end
+
 -- The industry's place: the middle of its BOUNDING_VOLUME, else its
 -- construction's transf (spec 5.4; whether an industry has a box is not on
 -- record, spec 14).

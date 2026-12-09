@@ -24,6 +24,10 @@ M.COUNTS = { 1, 2, 3, 4 }
 
 local current = nil
 local serial = 0
+-- the result of the last press that finished, kept apart from the dialog:
+-- a "路線を作る" that went well closes the dialog (M.closesAfter), and the
+-- read port still has to show it (spec 7.4, 11 lastResult; D-20261130-15)
+local last = nil
 -- the industries whose press waits for the game's answers: { [industry] =
 -- the session that pressed }. A dialog closed and opened again for the
 -- same industry stays busy until those answers came (spec 7.4: no second
@@ -155,17 +159,37 @@ local function resultOf(s, r, deps)
 	return { key = key, values = values }
 end
 
+-- Whether a finished press closes the dialog and opens the line's window
+-- (spec 7.1 5, the user's 「1. A」 of 2026-12-08): "路線を作る" that made the
+-- line and bought every bus asked for. A failure, or fewer buses than
+-- asked, keeps the dialog with its result line (the player reads why).
+function M.closesAfter(r)
+	return type(r) == "table" and r.action == "create" and r.why == nil and type(r.line) == "number" and r.line >= 0
+		and (r.bought or 0) >= (r.wanted or 0)
+end
+
+-- The last finished press's result (nil before the first): kept after the
+-- dialog closed, for the read port.
+function M.lastResult() return last end
+
 -- The end of a press: not busy, the result kept (lastResult, the result
 -- line), the decisions made again (the dialog shows the line now, spec 7.1
 -- 5) without moving the camera; the chosen bus kept when still on sale.
 -- When the dialog that pressed was closed and the same industry's dialog
--- opened again, that one takes the result (it is the one shown).
+-- opened again, that one takes the result (it is the one shown). A create
+-- that closes the dialog (M.closesAfter) leaves the line in s.openLine for
+-- onDone (dialog.lua closes the dialog and opens the line's window), only
+-- for a dialog open when the answer came: the one that pressed, or the
+-- same industry's opened again (it is the one shown); none when the
+-- dialog was closed, or another industry's is open.
 local function finish(pressed, r, deps, onDone)
 	if inflight[pressed.industry] == pressed then inflight[pressed.industry] = nil end
 	local s = pressed
 	if pressed.closed and current and current.industry == pressed.industry then s = current end
 	s.busy = false
+	r.industry = pressed.industry
 	s.lastResult = r
+	last = r
 	local result = resultOf(s, r, deps)
 	result.color = text.COLOR[result.key] or "plain"
 	s.result = result
@@ -173,6 +197,7 @@ local function finish(pressed, r, deps, onDone)
 		local model = s.model
 		pcall(evaluate, s, deps)
 		if not onSale(s, model) then s.model = s.ev.busChoice and s.ev.busChoice.model or nil end
+		if M.closesAfter(r) then s.openLine = r.line end
 	end
 	if r.why or (r.refused or 0) > 0 then
 		pcall(function()
@@ -334,6 +359,7 @@ end
 
 function M._reset()
 	current = nil
+	last = nil
 	inflight = {}
 	serial = 0
 end
