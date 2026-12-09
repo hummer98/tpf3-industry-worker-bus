@@ -7,8 +7,6 @@ All notable changes to Industry Worker Bus are recorded here. The format follows
 
 ## [Unreleased]
 
-<!-- Before the release: with aom-text, write the README and the mod.io description, and check the texts against base's translation (車庫, 路線マネージャー, 入れ替え). -->
-
 ### Added
 - A "Worker bus" section in the stop tab of the industry window (above other
   mods' station cards) with one button that opens a dialog for that industry.

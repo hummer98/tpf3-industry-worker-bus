@@ -1,25 +1,42 @@
 # Industry Worker Bus
 
-Draft: the README and the mod.io description are written with aom-text before the first release.
+A Transport Fever 3 mod. **One button runs a commuter bus from town to an industry.** In the industry window's Road Station tab, the "Worker bus" section opens a small dialog that makes a bus line from the nearest town bus stop with residents to the industry's own stop, and buys the buses.
 
-A Transport Fever 3 mod. A "Worker bus" section in the stop tab of the industry window opens a
-small dialog that runs a bus line from the nearest town bus stop with residents in its range to the industry's own
-stop, and buys the buses, so that people choose the industry as their workplace.
+Workers raise an industry's production, but they come only by passenger line, so an industry gets no workers until a line serves it. Doing that by hand means finding a stop with people around it, making a two-stop line and buying the buses, for every industry. This mod does it in one go.
 
-- The stop: the nearest stop of a town whose range holds at least one resident and that is linked
-  to the industry by road.
-- The bus: the bus already running at that stop, else the bus you bought last, else the quietest
-  bus on sale. 1-4 buses (1 each time the dialog opens).
-- When the line is made with all its buses, the dialog closes and the new line's window opens.
-- An industry that already has a bus line: add buses to it, or replace all its buses.
-- No stop and no depot is built. Buses need a road depot connected to the line.
+- The stop: the nearest town bus stop that has residents in its range and a road to the industry. Up to 10 stops with residents are checked for a road, nearest first. When the dialog opens, the camera moves to that stop and a blue circle appears around it.
+- The bus: the bus already running at that stop, else the bus you bought last, else the quietest bus on sale. Any bus on sale can be chosen instead.
+- Buses: 1 to 4; it starts at 1 each time the dialog opens.
+- Make the line: the line from the town stop to the industry's stop is made, the buses are bought, and the line window opens.
+- When the industry already has a bus line, the dialog shows its name, its buses by model and the age of the oldest one. "Add buses" adds the chosen number of the chosen bus; "Replace" replaces every bus on the line with the chosen bus, after a confirmation.
+
+It builds no stops, depots or roads. Buses need a road depot connected to the line. Without one the line is made all the same but no bus is bought: the dialog stays open and says why; build the depot and press "Add buses". When no stop has residents in its range, or no such stop is linked by road, a yellow note says so: place a stop in a town, then open the dialog again.
+
+The section is not shown for the Fishing Grounds, the Oil Platform and the Sand Dredger, which have no stop for buses.
 
 Start it in a new game; adding it to a game in progress is not recommended.
+
+## 日本語
+
+Transport Fever 3 の MOD です。**ボタン 1 つで、町から産業へ通勤バスを走らせます。** 産業ウィンドウの停留所タブにある「通勤バス」セクションのボタンで小さなダイアログが開き、そこから、住人のいる最寄りの町のバス停から、その産業の停留所までのバス路線を作り、バスを買えます。
+
+労働者がいると産業の生産が上がりますが、労働者は旅客路線でしか来ません。そのため、路線が通うまで、産業には労働者が来ません。手で用意するには、産業ごとに、まわりに人のいるバス停を探し、停車 2 つの路線を作り、バスを買う必要があります。この MOD は、それを一度に行います。
+
+- バス停：範囲に住人がいて、産業まで道路でつながっている、いちばん近い町のバス停です。住人のいるバス停を近い順に 10 個まで、道路のつながりを調べます。ダイアログを開くと、カメラがそのバス停へ動き、バス停のまわりに青い円が出ます。
+- バス：そのバス停ですでに走っているバス、無ければ最後に買ったバス、それも無ければいま買えるバスのうち騒音のいちばん低いものを選びます。いま買えるほかのバスにも変えられます。
+- 台数：1〜4 台。開くたびに 1 台に戻ります。
+- 路線を作る：町のバス停から産業の停留所までの路線を作り、バスを買って、路線ウィンドウを開きます。
+- 産業にバス路線がすでにあるときは、路線の名前、型ごとの台数、いちばん古いバスの年数を出します。「バスを追加」で、選んだバスを選んだ台数だけ追加します。「置き換える」で、確認のあと、路線のバスを全部、選んだバスに置き換えます。
+
+停留所・車庫・道路は建てません。バスには、路線につながった道路車庫が要ります。車庫が無くても路線は作りますが、バスは買いません。そのときはダイアログが残り、理由を出します。車庫を建ててから「バスを追加」を押してください。範囲に住人のいるバス停が無いとき、または道路でつながっていないときは、黄色の文で知らせます。町にバス停を設置してから、もう一度ダイアログを開いてください。
+
+漁場・石油プラットフォーム・砂利採取場には、バスの止まれる乗り場が無いので、セクションは出ません。
+
+新しいゲームで始めてください。途中での導入はおすすめしません。
 
 ## Development
 
 - Unit tests: `luajit tests/run.lua`
 - The e2e commands (remote probe): docs/e2e.md
-- The spec is kept outside this repository.
 
 License: MIT.
