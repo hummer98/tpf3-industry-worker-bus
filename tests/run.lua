@@ -2664,9 +2664,13 @@ test("D-20261208-05: no 足す or 置く in the texts", function()
 	local f = assert(io.open(root .. "/strings.json"))
 	local js = f:read("*a")
 	f:close()
+	-- "置き換え" is base's word for Replace, not the colloquial 置く: it is
+	-- taken out before the search
+	local rest = js:gsub("置き換え", "")
 	for _, w in ipairs({ "足す", "足し", "置く", "置い", "置き" }) do
-		eq(js:find(w, 1, true), nil, w .. " in strings.json")
+		eq(rest:find(w, 1, true), nil, w .. " in strings.json")
 	end
+	truthy(js:find('"IWB_REPLACE": "置き換える"', 1, true))
 	truthy(js:find('"IWB_ADD": "バスを追加"', 1, true))
 	truthy(js:find('"IWB_ADD": "Add buses"', 1, true))
 end)
