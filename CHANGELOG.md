@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to Industry Worker Bus are recorded here. The format follows
+All notable changes to Auto Commuter Bus Line to Industry are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the mod uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). The mod's
 `revision` in `mod.json` is MAJOR * 10000 + MINOR * 100 + PATCH.

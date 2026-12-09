@@ -1,4 +1,4 @@
-# Industry Worker Bus
+# Auto Commuter Bus Line to Industry
 
 A Transport Fever 3 mod. **One button runs a commuter bus from town to an industry.** In the industry window's Road Station tab, the "Worker bus" section opens a small dialog that makes a bus line from the nearest town bus stop with residents to the industry's own stop, and buys the buses.
 

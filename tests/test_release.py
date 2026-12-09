@@ -427,7 +427,7 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(gh[gh.index("--notes") + 1],
                          "### Added\n- New thing.\n\n### Fixed\n- Old bug.")
         self.assertEqual(gh[gh.index("--title") + 1],
-                         "Industry Worker Bus v0.9.0")
+                         "Auto Commuter Bus Line to Industry v0.9.0")
         self.assertEqual(self.git("tag", "--list", root=bare).split(),
                          ["v0.9.0"])
         self.assertEqual(self.git("rev-parse", release.DEFAULT_BRANCH, root=bare),

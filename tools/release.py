@@ -56,7 +56,7 @@ ROOT = package.ROOT
 VERSION_FILE = "VERSION"
 MOD_JSON = "mod.json"
 CHANGELOG = "CHANGELOG.md"
-TITLE = "Industry Worker Bus"
+TITLE = "Auto Commuter Bus Line to Industry"
 DEFAULT_REMOTE = "github"
 # the development clone's branch; it goes to GitHub under the same name
 DEFAULT_BRANCH = "main"
