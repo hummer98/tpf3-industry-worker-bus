@@ -61,7 +61,7 @@ python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus press '{"button": "
 | `result` | `seq`（必須） | reads | 前の命令の報告を seq で読む（答えが `queued` だったとき） |
 | `open` | `industry`（必須） | changes | セクションのボタンと同じ。開いているダイアログは閉じて開き直す（停留所タブを開いておく） |
 | `choose` | `model`・`count`（1〜4）のどちらか・両方 | changes | ComboBox と Segmented Control。`model` は `busChoice.list` にある model id |
-| `press` | `button`: `create`・`add`・`replace` | changes | ボタンを押す。`replace` は確認のダイアログを出し、その「置き換える」まで押す（確認のダイアログはそこで閉じる。答えの `confirm` に確認の本文・台数・型）。押せないとき `sent: false` と `why`。`create`・`add` は送ったところで `sent: true` を返し、結果は `state` の `lastResult` で見る |
+| `press` | `button`: `create`・`add`・`replace` | changes | ボタンを押す。`replace` は確認のダイアログを出し、その「置き換え」まで押す（確認のダイアログはそこで閉じる。答えの `confirm` に確認の本文・台数・型）。押せないとき `sent: false` と `why`。`create`・`add` は送ったところで `sent: true` を返し、結果は `state` の `lastResult` で見る |
 | `close` | なし | changes | ダイアログの × と同じ |
 
 ## state の欄

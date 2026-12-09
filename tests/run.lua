@@ -1215,8 +1215,8 @@ end)
 ------------------------------------------------------------------------
 
 -- base's DialogWindow calls onClose before a choice's onClick
--- (dialog_react_util.tl 89-94): "入れ替える" must still replace
-test("replace dialog: a click runs onClose first, and 入れ替える still replaces (review H1)", function()
+-- (dialog_react_util.tl 89-94): "置き換え" must still replace
+test("replace dialog: a click runs onClose first, and 置き換え still replaces (review H1)", function()
 	local REC = {}
 	_G.ug_require = function(name)
 		if name == "::/gui/menu/dialog_react_util.tl" then return { DialogWindow = REC } end
@@ -1533,7 +1533,7 @@ test("replace dialog: onClick then onClose (not the game's order) still replaces
 			function() session.confirmReplace(s, d, nil, asked) end, function() session.cancelReplace(s) end))
 		return shown
 	end
-	-- "入れ替える": onClick, then onClose (the game does not call them in this
+	-- "置き換え": onClick, then onClose (the game does not call them in this
 	-- order; kept to be safe)
 	local p = openIt()
 	p.choices[1].onClick()
@@ -1849,7 +1849,7 @@ local function useWorld(F, W, B)
 	return F.module.deps
 end
 
-test("IWB-C: a line's dialog shows 足す and 入れ替える, a new one 路線を作る only", function()
+test("IWB-C: a line's dialog shows バスを追加 and 置き換え, a new one 路線を作る only", function()
 	local W = basic()
 	local s = session.open(100, deps(W))
 	eq(s.ev.mode, "new")
@@ -2660,19 +2660,38 @@ test("the stop card draws the section for the industry's stop only, after its jo
 	if not ok then error(err, 0) end
 end)
 
-test("D-20261208-05: no 足す or 置く in the texts", function()
+test("D-20261208-05: no 足す or 置く in the texts (with 置か・置け・置こ・足さ・足せ)", function()
 	local f = assert(io.open(root .. "/strings.json"))
 	local js = f:read("*a")
 	f:close()
 	-- "置き換え" is base's word for Replace, not the colloquial 置く: it is
 	-- taken out before the search
 	local rest = js:gsub("置き換え", "")
-	for _, w in ipairs({ "足す", "足し", "置く", "置い", "置き" }) do
+	for _, w in ipairs({ "足す", "足し", "足さ", "足せ", "置く", "置い", "置き", "置か", "置け", "置こ" }) do
 		eq(rest:find(w, 1, true), nil, w .. " in strings.json")
 	end
-	truthy(js:find('"IWB_REPLACE": "置き換える"', 1, true))
 	truthy(js:find('"IWB_ADD": "バスを追加"', 1, true))
 	truthy(js:find('"IWB_ADD": "Add buses"', 1, true))
+end)
+
+-- the ja button texts follow base's noun form (base translates Replace as
+-- 置き換え, like the dialog's バスを追加), and base's words for the road depot
+test("ja texts: 置き換え buttons, 道路車庫, no 入れ替・道路の車庫・建て", function()
+	local f = assert(io.open(root .. "/strings.json"))
+	local js = f:read("*a")
+	f:close()
+	local ja = assert(js:match('"ja"%s*:%s*(%b{})'), "ja block")
+	for _, w in ipairs({ "入れ替", "道路の車庫", "建て" }) do
+		eq(ja:find(w, 1, true), nil, w .. " in ja")
+	end
+	local function val(k)
+		return assert(ja:match('"' .. k .. '"%s*:%s*"(.-)",?\n'), k)
+	end
+	eq(val("IWB_REPLACE"), "置き換え")
+	eq(val("IWB_REPLACE_OK"), "置き換え")
+	truthy(val("IWB_NODEPOT"):find("道路車庫", 1, true))
+	truthy(val("IWB_WHY_NODEPOT"):find("道路車庫", 1, true))
+	truthy(val("IWB_WHY_NODEPOT"):find("車庫を建設してから", 1, true))
 end)
 
 test("game_read: the stop's construction, its subconstructions, an industry", function()
