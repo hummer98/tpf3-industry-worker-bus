@@ -16,6 +16,8 @@ The section is not shown for the Fishing Grounds, the Oil Platform and the Sand 
 
 Start it in a new game; adding it to a game in progress is not recommended.
 
+mod.io: https://mod.io/g/transportfever3/m/industry-worker-bus
+
 ## 日本語
 
 Transport Fever 3 の MOD です。**ボタン 1 つで、町から産業へ通勤バスを走らせます。** 産業ウィンドウの停留所タブにある「通勤バス」セクションのボタンで小さなダイアログが開き、そこから、住人のいる最寄りの町のバス停から、その産業の停留所までのバス路線を作り、バスを買えます。
