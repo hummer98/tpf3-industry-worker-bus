@@ -43,7 +43,7 @@ python3 tools/release.py --github-only        # HEAD のタグの push と GitHu
 
 すること:
 
-1. 確認: 作業ツリー、枝、新しい版（今の版以上で、どのタグ `v*` よりも上。今の版と同じ番号は、そのタグが無いときだけ = 最初の release）、`## [Unreleased]` に中身がある。
+1. 確認: `## [Unreleased]` に `<!-- -->` のメモ（公開の前にすることの覚え書き）が残っていれば止まる（`--dry-run` は警告だけ）。作業ツリー、枝、新しい版（今の版以上で、どのタグ `v*` よりも上。今の版と同じ番号は、そのタグが無いときだけ = 最初の release）、`## [Unreleased]` に中身がある。
 2. `VERSION`・`mod.json` の revision・`CHANGELOG.md` を書き、`tools/package.py` と同じ確認（JSON、表紙、Lua のテスト、道具のテスト）をする。落ちたら書いたファイルを全部戻して止まる。
 3. コミット `Release vX.Y.Z` と、注釈付きタグ `vX.Y.Z`。
 4. `dist/hummer_industry_worker_bus-vX.Y.Z.zip`（`tools/package.py` と同じ中身。直下にファイル）。

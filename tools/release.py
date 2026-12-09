@@ -424,6 +424,15 @@ class Release:
                 mj = f.read()
         except OSError as e:
             raise ReleaseError(str(e))
+        if "<!--" in (section(cl, "Unreleased") or ""):
+            # a note left for the release (e.g. texts still to write): it
+            # would go into the release text, so it stops a real cut
+            if not dry_run:
+                raise ReleaseError("%s: the Unreleased section still has a "
+                                   "<!-- note -->; do what it says and "
+                                   "remove it first" % CHANGELOG)
+            self.out("warning: the Unreleased section still has a <!-- "
+                     "note -->; a real cut stops until it is removed")
         new_cl = cut_changelog(cl, new, date)
         new_mj = revision_text(mj, new)
         notes = unwrap(section(new_cl, new))

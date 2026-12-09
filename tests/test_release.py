@@ -433,6 +433,22 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(self.git("rev-parse", release.DEFAULT_BRANCH, root=bare),
                          self.git("rev-parse", "HEAD"))
 
+    def test_a_note_left_in_unreleased_stops_the_cut_not_the_dry_run(self):
+        path = os.path.join(self.root, release.CHANGELOG)
+        write(path, read(path).replace(
+            "## [Unreleased]\n", "## [Unreleased]\n\n<!-- texts first -->\n"))
+        self.git("commit", "-q", "-am", "note")
+        head = self.git("rev-parse", "HEAD")
+        self.assertEqual(self.rel().cut("0.9.0", "2026-11-18", dry_run=True),
+                         "0.9.0")
+        self.assertIn("warning: the Unreleased section still has",
+                      self.output())
+        with self.assertRaisesRegex(release.ReleaseError, "<!-- note -->"):
+            self.rel().cut("0.9.0", "2026-11-18")
+        self.assertEqual(self.git("rev-parse", "HEAD"), head)
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertEqual(self.tags(), [])
+
     def test_modio_notes_have_no_bold_markers_github_keeps_them(self):
         # mod.io shows ** as it is; the GitHub release renders Markdown
         bare = self.add_remote()
@@ -623,6 +639,16 @@ class RealTreeTest(unittest.TestCase):
                 version = release.read_version(root)
                 cl_path = os.path.join(root, release.CHANGELOG)
                 cl = read(cl_path)
+                if "<!--" in cl:
+                    # a note left for the release stops a real cut (tested
+                    # in FlowTest); here only the agreement of the files is
+                    # at stake, so the copy drops it
+                    import re
+                    write(cl_path, re.sub(r"<!--.*?-->\n?", "", cl,
+                                          flags=re.S))
+                    subprocess.run(["git", "commit", "-q", "-am", "note"],
+                                   cwd=root, check=True, capture_output=True)
+                    cl = read(cl_path)
                 if release.section(cl, version) is not None:
                     write(cl_path, cl.replace(
                         release.UNRELEASED,
