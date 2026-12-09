@@ -57,12 +57,12 @@ python3 tools/release.py --github-only        # HEAD のタグの push と GitHu
    - タグの後の push か `gh` が失敗したとき（GitHub の main が先に進んでいた、ログインが切れていた等）は、原因を直し、HEAD がタグのコミットにある状態で `--github-only` を走らせる（タグの push と release）。枝は `git push github HEAD:main` で出す。同じ版で cut し直すと、タグがあるので止まる。
    - release の本文では、`CHANGELOG.md` の折り返した行を項目ごとに1行につなげる（GitHub の release の本文は、改行を改行のまま出すことがあるため）。mod.io の変更の欄には `--dry-run` の `notes:` の後の文を写す。mod.io は `**` を太字にせずそのまま出すので、`notes:` の文からは `**` を抜いてある（GitHub の release の本文には残る）。
 
-## 最初の release（0.1.0）
+## 最初の release（1.0.0）
 
-- `VERSION` は 0.1.0、`mod.json` の revision は 100 のまま、`python3 tools/release.py 0.1.0` で出す（今の版と同じ番号は、そのタグが無い間だけ通る）。
+- 開発中の `VERSION` は 0.1.0（`mod.json` の revision 100）。最初の公開は `python3 tools/release.py 1.0.0` で出し、`VERSION` を 1.0.0、revision を 10000 にする（ほかの公開済みの MOD と同じく、最初の公開を 1.0.0 にする）。
 - 前に `_metadata/0.png`（1920x1080 の表紙）を入れる。無いと `tools/package.py` の確認で止まる（`--dry-run` は確認を走らせないので通る）。
 
-## 更新（0.1.1 など）
+## 更新（1.0.1 など）
 
 1. 変更をコミットするときに、`CHANGELOG.md` の `## [Unreleased]` に書いておく。
 2. 開発用の clone で出す。

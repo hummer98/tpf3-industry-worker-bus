@@ -13,9 +13,9 @@ All notable changes to Industry Worker Bus are recorded here. The format follows
 - A "Worker bus" section in the stop tab of the industry window (above other
   mods' station cards) with one button that opens a dialog for that industry.
   Shown only for an industry's own stop (not in a town stop's window), not for
-  industries whose stop takes no buses (fishery, oil platform, sand mine) or
-  that have no workplaces, not for another company's stop, and not in the map
-  editor.
+  industries whose stop takes no buses (Fishing Grounds, Oil Platform and
+  Sand Dredger) or that have no workplaces, not for another company's stop,
+  and not in the map editor.
 - The dialog picks the nearest bus stop of a town with residents in its range
   that is linked to the industry's own stop by road (up to 10 stops are
   looked at), and offers the buses on sale (the bus running at that stop, else
