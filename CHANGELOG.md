@@ -7,6 +7,8 @@ All notable changes to Auto Commuter Bus Line to Industry are recorded here. The
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-29
+
 ### Changed
 - The dialog now picks the town bus stop with the best balance of residents
   and distance (residents divided by the square of the straight-line distance
