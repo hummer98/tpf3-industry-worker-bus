@@ -7,6 +7,15 @@ All notable changes to Auto Commuter Bus Line to Industry are recorded here. The
 
 ## [Unreleased]
 
+### Changed
+- The dialog now picks the town bus stop with the best balance of residents
+  and distance (residents divided by the square of the straight-line distance
+  to the industry), instead of the nearest stop with at least one resident. A
+  stop in a shopping street with a few residents no longer wins just because
+  it is a little nearer. Lines already made keep their stops.
+- The notes shown when no stop is linked by road say how many stops were
+  checked.
+
 ## [1.0.1] - 2026-12-09
 
 ### Changed

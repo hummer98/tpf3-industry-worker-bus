@@ -1,10 +1,10 @@
 # Auto Commuter Bus Line to Industry
 
-A Transport Fever 3 mod. **One button runs a commuter bus from town to an industry.** In the industry window's Road Station tab, the "Worker bus" section opens a small dialog that makes a bus line from the nearest town bus stop with residents to the industry's own stop, and buys the buses.
+A Transport Fever 3 mod. **One button runs a commuter bus from town to an industry.** In the industry window's Road Station tab, the "Worker bus" section opens a small dialog that makes a bus line from a nearby town bus stop with many residents to the industry's own stop, and buys the buses.
 
 Workers raise an industry's production, but they come only by passenger line, so an industry gets no workers until a line serves it. Doing that by hand means finding a stop with people around it, making a two-stop line and buying the buses, for every industry. This mod does it in one go.
 
-- The stop: the nearest town bus stop that has residents in its range and a road to the industry. Up to 10 stops with residents are checked for a road, nearest first. When the dialog opens, the camera moves to that stop and a blue circle appears around it.
+- The stop: a town bus stop with many residents in its range, close to the industry and linked to it by road. Stops are compared by residents divided by the square of the straight-line distance to the industry, and up to 10 are checked for a road, best first. When the dialog opens, the camera moves to that stop and a blue circle appears around it.
 - The bus: the bus already running at that stop, else the bus you bought last, else the quietest bus on sale. Any bus on sale can be chosen instead.
 - Buses: 1 to 4; it starts at 1 each time the dialog opens.
 - Make the line: the line from the town stop to the industry's stop is made, the buses are bought, and the line window opens.
@@ -20,11 +20,11 @@ mod.io: https://mod.io/g/transportfever3/m/industry-worker-bus
 
 ## 日本語
 
-Transport Fever 3 の MOD です。**ボタン 1 つで、町から産業へ通勤バスを走らせます。** 産業ウィンドウの停留所タブにある「通勤バス」セクションのボタンで小さなダイアログが開き、そこから、住人のいる最寄りの町のバス停から、その産業の停留所までのバス路線を作り、バスを買えます。
+Transport Fever 3 の MOD です。**ボタン 1 つで、町から産業へ通勤バスを走らせます。** 産業ウィンドウの停留所タブにある「通勤バス」セクションのボタンを押すと小さなダイアログが開き、産業に近くて住人の多い町のバス停と、その産業の停留所を結ぶバス路線を作って、バスを買えます。
 
 労働者がいると産業の生産が上がりますが、労働者は旅客路線でしか来ません。そのため、路線が通うまで、産業には労働者が来ません。手で用意するには、産業ごとに、まわりに人のいるバス停を探し、停車 2 つの路線を作り、バスを買う必要があります。この MOD は、それを一度に行います。
 
-- バス停：範囲に住人がいて、産業まで道路でつながっている、いちばん近い町のバス停です。住人のいるバス停を近い順に 10 個まで、道路のつながりを調べます。ダイアログを開くと、カメラがそのバス停へ動き、バス停のまわりに青い円が出ます。
+- バス停：産業まで道路でつながっている町のバス停のうち、範囲に住人が多く、産業に近いものを選びます。比べるのは「住人の数 ÷ 産業からの直線距離の 2 乗」で、値の大きい順に 10 か所まで道路のつながりを調べます。ダイアログを開くと、カメラがそのバス停へ動き、バス停のまわりに青い円が出ます。
 - バス：そのバス停ですでに走っているバス、無ければ最後に買ったバス、それも無ければいま買えるバスのうち騒音のいちばん低いものを選びます。いま買えるほかのバスにも変えられます。
 - 台数：1〜4 台。開くたびに 1 台に戻ります。
 - 路線を作る：町のバス停から産業の停留所までの路線を作り、バスを買って、路線ウィンドウを開きます。
