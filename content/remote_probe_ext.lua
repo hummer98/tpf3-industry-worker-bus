@@ -116,7 +116,8 @@ local function stateOf(ctx, ev, rep, saved)
 	if ev.candidates then
 		local cs = {}
 		for _, c in ipairs(ev.candidates) do
-			cs[#cs + 1] = { group = c.group, name = c.name, dist = c.dist, residents = c.residents, excluded = c.excluded }
+			cs[#cs + 1] = { group = c.group, name = c.name, dist = c.dist, residents = c.residents, score = c.score,
+				excluded = c.excluded }
 		end
 		out.candidates = arr(ctx, cs)
 		out.checked = ev.checked

@@ -28,7 +28,7 @@ local consist = require "hummer_industry_worker_bus::/gui/industry_worker_bus/co
 
 local pick = {}
 
--- How many candidates' road links are looked at, nearest first (spec 5.4,
+-- How many candidates' road links are looked at, best score first (spec 5.4,
 -- 15.1 the filled point 5; a provisional value, to be set again from the
 -- state command's ms).
 pick.MAX_PATH_CHECKS = 10
@@ -248,13 +248,13 @@ end
 -- The stops of every town that may be the home stop (spec 5.2): each
 -- group once, buses stop there, a street stop or a station that is no
 -- train station, not one only cargo uses; the industry's own group left
--- out. { group, name, x, y, z, dist } nearest first (no distance: last, by
--- group).
+-- out. { group, name, x, y, z, dist }, in the order the towns gave them
+-- (dist nil: a position was not read).
 function pick.candidates(industry, ownGroup, R, errors)
 	local ix, iy = call(R, "industryPos", industry)
 	if not (type(ix) == "number" and type(iy) == "number") then
 		ix, iy = nil, nil
-		addError(errors, "the industry's position not read: the stops are not sorted by distance")
+		addError(errors, "the industry's position not read: the stops have no score")
 	end
 	local out, seen = {}, {}
 	local towns, why = call(R, "towns")
@@ -278,12 +278,39 @@ function pick.candidates(industry, ownGroup, R, errors)
 			end
 		end
 	end
-	table.sort(out, function(a, b)
+	return out
+end
+
+-- How good a stop is (spec 5.4): its residents over the square of its
+-- distance (m). The nearest stop alone is often in the shopping streets,
+-- with few homes; over the plain distance a big town far away would win.
+-- Under 1 m counts as 1 m, so that nothing is divided by 0. nil with no
+-- residents or no distance.
+local function scoreOf(residents, d)
+	if residents < 1 or d == nil then return nil end
+	d = math.max(d, 1)
+	return residents / (d * d)
+end
+
+-- Sorts the candidates, residents and score filled in, into the order they
+-- are tried (spec 5.4): the scored ones, best first (the same score: the
+-- nearer); then the ones with residents but no distance, most residents
+-- first; then the ones with no residents, nearest first. What is still the
+-- same: by group, so that the pick does not depend on the towns' order.
+local function sortByScore(cands)
+	local function class(c)
+		if c.score ~= nil then return 1 end
+		return c.residents >= 1 and 2 or 3
+	end
+	table.sort(cands, function(a, b)
+		local ca, cb = class(a), class(b)
+		if ca ~= cb then return ca < cb end
+		if ca == 1 and a.score ~= b.score then return a.score > b.score end
+		if ca == 2 and a.residents ~= b.residents then return a.residents > b.residents end
 		if a.dist ~= nil and b.dist ~= nil and a.dist ~= b.dist then return a.dist < b.dist end
 		if (a.dist == nil) ~= (b.dist == nil) then return a.dist ~= nil end
 		return a.group < b.group
 	end)
-	return out
 end
 
 -- Whether a stop and the industry's stop are linked by road (spec 5.4):
@@ -306,22 +333,27 @@ function pick.pathBetween(group, ownGroup, R)
 	return "ok", arrives
 end
 
--- The home stop (spec 5.4): nearest first, the first with 1 resident or
+-- The home stop (spec 5.4): best score first, the first with 1 resident or
 -- more that is linked by road; road links looked at for MAX_PATH_CHECKS
--- candidates at most. Returns home (or nil), the candidates with their
--- residents and excluded ("noresidents", "noroad", "notchecked"; nil for
--- the one taken and those past it), and how many were looked at by road.
+-- candidates at most (the path search is the slow part; the residents are
+-- counted for all, as the score needs them). Returns home (or nil), the
+-- candidates in that order with their residents, score and excluded
+-- ("noresidents", "noroad", "notchecked"; nil for the one taken and those
+-- with residents past it), and how many were looked at by road.
 function pick.homeStop(industry, ownGroup, R, res, errors)
 	local cands = pick.candidates(industry, ownGroup, R, errors)
+	for _, c in ipairs(cands) do
+		c.residents = pick.residentsOf(c.group, R, res, errors)
+		c.score = scoreOf(c.residents, c.dist)
+	end
+	sortByScore(cands)
 	local checked, home = 0, nil
 	for _, c in ipairs(cands) do
-		if home then break end
-		if checked >= pick.MAX_PATH_CHECKS then
-			c.excluded = "notchecked"
-		else
-			c.residents = pick.residentsOf(c.group, R, res, errors)
-			if c.residents < 1 then
-				c.excluded = "noresidents"
+		if c.residents < 1 then
+			c.excluded = "noresidents"
+		elseif not home then
+			if checked >= pick.MAX_PATH_CHECKS then
+				c.excluded = "notchecked"
 			else
 				checked = checked + 1
 				local p, arrives = pick.pathBetween(c.group, ownGroup, R)

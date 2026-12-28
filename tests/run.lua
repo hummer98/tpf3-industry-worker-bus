@@ -490,19 +490,174 @@ end)
 -- 5 the home stop
 ------------------------------------------------------------------------
 
-test("test_pick_nearest_with_residents", function()
+-- The home stop of the world W, as the dialog finds it.
+local function homeOf(W, errors)
+	return pick.homeStop(100, 120, fakeReader(W), W.res, errors or {})
+end
+
+test("test_pick_best_score", function()
 	local W = fresh()
-	local far = stop(W, 800, { 50 })
-	local near = stop(W, 200, { 3 })
-	local mid = stop(W, 400, { 100 })
-	local home, cands = pick.homeStop(100, 120, fakeReader(W), W.res, {})
-	eq(home.group, near, "the nearest with residents, not the one with the most")
-	eq(home.residents, 3)
+	local crowd = stop(W, 6000, { 400 }) -- 11.1e-6: many people, too far
+	local near = stop(W, 1000, { 9 }) -- 9e-6: the nearest, few people
+	local best = stop(W, 1500, { 60, 40 }) -- 44.4e-6
+	local home, cands = homeOf(W)
+	eq(home.group, best, "neither the nearest nor the one with the most residents")
+	eq(home.residents, 100)
 	eq(home.path, "ok")
-	eq(cands[1].group, near)
-	eq(cands[2].group, mid)
-	eq(cands[3].group, far)
+	eq(home.score, 100 / (1500 * 1500))
+	-- the best score first; the ones not reached are counted and scored too
+	eq(cands[1].group, best)
+	eq(cands[2].group, crowd)
+	eq(cands[3].group, near)
+	eq(cands[2].residents, 400)
+	eq(cands[2].score, 400 / (6000 * 6000))
+	eq(cands[3].residents, 9)
 	eq(cands[2].excluded, nil)
+	eq(cands[3].excluded, nil)
+	eq(W.paths, 2, "no road looked for past the one taken")
+end)
+
+test("test_pick_score_ties", function()
+	-- the same score: the nearer one (4 / 200^2 = 1 / 100^2)
+	local W = fresh()
+	local far = stop(W, 200, { 4 })
+	local near = stop(W, 100, { 1 })
+	local home, cands = homeOf(W)
+	eq(cands[1].score, cands[2].score, "the scores are the same")
+	eq(home.group, near)
+	eq(cands[2].group, far)
+	-- the same distance too: the smaller group, whatever the town's order
+	W = fresh()
+	local a = stop(W, 300, { 7 })
+	local b = stop(W, -300, { 7 })
+	W.townStations[1][1], W.townStations[1][2] = W.townStations[1][2], W.townStations[1][1]
+	home, cands = homeOf(W)
+	eq(home.group, a)
+	eq(cands[2].group, b)
+	-- under 1 m counts as 1 m: a stop on the industry's place has a finite score
+	W = fresh()
+	local here = stop(W, 0, { 2 })
+	local half = stop(W, 0.5, { 3 })
+	home, cands = homeOf(W)
+	eq(home.group, half)
+	eq(home.score, 3)
+	eq(cands[2].group, here)
+	eq(cands[2].score, 2)
+end)
+
+test("test_pick_score_no_distance", function()
+	-- a stop whose place is not read: after the scored ones, before the empty ones
+	local W = fresh()
+	local empty = stop(W, 50, {})
+	local few = stop(W, 100, { 20 })
+	local many = stop(W, 100, { 900 })
+	local many2 = stop(W, 100, { 900 })
+	W.groups[few].x, W.groups[many].x, W.groups[many2].x = nil, nil, nil
+	local scored = stop(W, 9000, { 1 })
+	local _, cands = homeOf(W)
+	local order = { scored, many, many2, few, empty }
+	for i, g in ipairs(order) do eq(cands[i].group, g, "place " .. i) end
+	eq(cands[2].dist, nil)
+	eq(cands[2].score, nil)
+	-- taken when no scored one is linked
+	W.noroad[scored] = true
+	eq(homeOf(W).group, many)
+	-- the industry's place not read: no score at all, the most residents, one error
+	W = fresh()
+	W.industries[100].x = nil
+	stop(W, 100, { 5 })
+	local most = stop(W, 900, { 8 })
+	stop(W, 200, {})
+	local errors = {}
+	local home = homeOf(W, errors)
+	eq(home.group, most)
+	eq(home.score, nil)
+	eq(#errors, 1)
+	truthy(errors[1]:match("the industry's position not read"))
+end)
+
+test("test_pick_real_eye_factory", function()
+	-- a town measured in the game: the nearest stop is in the shopping
+	-- streets and has few residents
+	local W = fresh()
+	local s2 = stop(W, 1551, { 19 })
+	local s1 = stop(W, 1673, { 141 })
+	local s4 = stop(W, 1751, { 130 })
+	local s3 = stop(W, 1846, { 41 })
+	local home, cands = homeOf(W)
+	eq(home.group, s1)
+	local order = { s1, s4, s3, s2 }
+	for i, g in ipairs(order) do eq(cands[i].group, g, "place " .. i) end
+	local scores = { 50.4, 42.4, 12.0, 7.9 } -- x 10^-6
+	for i, v in ipairs(scores) do
+		truthy(math.abs(cands[i].score * 1e6 - v) < 0.05, "score " .. i .. ": " .. cands[i].score * 1e6)
+	end
+end)
+
+test("test_pick_random_matches_brute_force", function()
+	-- The best by looking at every stop, in whole numbers (n1 * d2^2 against
+	-- n2 * d1^2), so that nothing of pick's own formula or sort is used.
+	local seed = 20261229
+	local function rnd(n) -- 0 .. n - 1, the same on every Lua
+		seed = seed * 16807 % 2147483647
+		return seed % n
+	end
+	local seen = { found = 0, none = 0, capped = 0, skipped = 0, notNearest = 0, notMost = 0 }
+	for round = 1, 500 do
+		local W = fresh()
+		local all = {}
+		local cut = ({ 0, 30, 95 })[rnd(3) + 1] -- how many of 100 stops have no road
+		for _ = 1, 1 + rnd(30) do
+			local x, y = rnd(8001) - 4000, rnd(8001) - 4000
+			local n = rnd(4) == 0 and 0 or 1 + rnd(300)
+			local d2 = x * x + y * y
+			local same = d2 == 0
+			for _, o in ipairs(all) do
+				-- ties have their own test
+				if n * o.d2 == o.n * d2 then same = true end
+			end
+			if n == 0 or not same then
+				local g = stop(W, x, { n })
+				W.groups[g].y = y
+				local linked = rnd(100) >= cut
+				if not linked then W.noroad[g] = true end
+				if n > 0 then all[#all + 1] = { g = g, n = n, d2 = d2, linked = linked } end
+			end
+		end
+		local best, nearest, most = nil, nil, nil
+		for _, o in ipairs(all) do
+			if o.linked then
+				if not best or o.n * best.d2 > best.n * o.d2 then best = o end
+				if not nearest or o.d2 < nearest.d2 then nearest = o end
+				if not most or o.n > most.n then most = o end
+			end
+		end
+		-- how many unlinked ones are better: each takes one of the 10 checks
+		local better = 0
+		for _, o in ipairs(all) do
+			if not o.linked and (not best or o.n * best.d2 > best.n * o.d2) then better = better + 1 end
+		end
+		local want, checks = best and best.g, better + 1
+		if better >= 10 then
+			want, checks = nil, 10
+			if best then seen.capped = seen.capped + 1 end
+		elseif not best then
+			checks = better
+		end
+		local home, _, checked = homeOf(W)
+		eq(home and home.group, want, "round " .. round)
+		eq(checked, checks, "checks in round " .. round)
+		if want then
+			seen.found = seen.found + 1
+			if better > 0 then seen.skipped = seen.skipped + 1 end
+			if best ~= nearest then seen.notNearest = seen.notNearest + 1 end
+			if best ~= most then seen.notMost = seen.notMost + 1 end
+		else
+			seen.none = seen.none + 1
+		end
+	end
+	-- the rounds did go through each case
+	for k, n in pairs(seen) do truthy(n >= 10, k .. " only " .. n .. " times") end
 end)
 
 test("test_pick_skips_zero_residents", function()
@@ -513,10 +668,14 @@ test("test_pick_skips_zero_residents", function()
 	local homes = stop(W, 500, { 1 })
 	local home, cands = pick.homeStop(100, 120, fakeReader(W), W.res, {})
 	eq(home.group, homes)
-	eq(cands[1].group, empty)
-	eq(cands[1].excluded, "noresidents")
-	eq(cands[2].group, shops)
+	eq(cands[1].group, homes)
+	-- the empty ones last, nearest first, with the reason and no score
+	eq(cands[2].group, empty)
 	eq(cands[2].excluded, "noresidents")
+	eq(cands[2].residents, 0)
+	eq(cands[2].score, nil)
+	eq(cands[3].group, shops)
+	eq(cands[3].excluded, "noresidents")
 	eq(W.paths, 2, "no path looked for to a stop with no residents")
 end)
 
@@ -528,6 +687,20 @@ test("test_pick_skips_noroad", function()
 	local home, cands = pick.homeStop(100, 120, fakeReader(W), W.res, {})
 	eq(home.group, ok)
 	eq(cands[1].excluded, "noroad")
+	-- the best score has no road: the second best, not the nearest
+	W = fresh()
+	local near = stop(W, 500, { 2 }) -- 8e-6
+	local second = stop(W, 1000, { 50 }) -- 50e-6
+	local best = stop(W, 1200, { 200 }) -- 139e-6
+	W.noroad[best] = true
+	local checked
+	home, cands, checked = pick.homeStop(100, 120, fakeReader(W), W.res, {})
+	eq(home.group, second)
+	eq(checked, 2)
+	eq(cands[1].group, best)
+	eq(cands[1].excluded, "noroad")
+	eq(cands[3].group, near)
+	eq(cands[3].excluded, nil)
 end)
 
 test("test_pick_path_unknown_counts_as_connected", function()
@@ -567,6 +740,28 @@ test("test_pick_checks_at_most_10", function()
 	local notes = pick.notes(ev)
 	eq(notes[1].key, "IWB_NO_ROAD")
 	eq(notes[1].values.n, 10)
+	-- the 10 are the best scores, not the nearest; an 11th that is linked is
+	-- not reached, and a stop with no residents keeps its own reason
+	W = fresh()
+	local empty = stop(W, 10, {})
+	local linked = stop(W, 100, { 1 }) -- 100e-6
+	local cut = {}
+	for i = 1, 10 do
+		cut[i] = stop(W, 1000 + i, { 200 + i }) -- 200e-6 and up
+		W.noroad[cut[i]] = true
+	end
+	home, cands, checked = pick.homeStop(100, 120, fakeReader(W), W.res, {})
+	eq(home, nil)
+	eq(checked, 10)
+	eq(cands[11].group, linked)
+	eq(cands[11].excluded, "notchecked")
+	eq(cands[12].group, empty)
+	eq(cands[12].excluded, "noresidents")
+	-- one of the 10 loses its residents: the 10th check reaches the linked one
+	W.res[W.catch[W.groups[cut[5]].stations[1]][1]] = 0
+	home, cands, checked = pick.homeStop(100, 120, fakeReader(W), W.res, {})
+	eq(home.group, linked)
+	eq(checked, 10)
 end)
 
 test("test_pick_excludes_industry_own_stop", function()
@@ -1059,6 +1254,8 @@ test("test_ext_state_without_dialog", function()
 	eq(res.homeStop.residents, 15)
 	eq(res.homeStop.path, "ok")
 	eq(res.candidates[1].group, g)
+	eq(res.candidates[1].residents, 15)
+	eq(res.candidates[1].score, 15 / (300 * 300))
 	eq(res.busChoice.step, 3)
 	eq(res.busChoice.model, 12)
 	eq(res.industryStop.group, 120)
@@ -1134,6 +1331,11 @@ test("test_residential_by_enum_only", function()
 	local ev = pick.evaluate(100, fakeReader(W), {})
 	eq(ev.mode, "nostop")
 	truthy(#ev.errors >= 1)
+	-- every stop is counted: the reason is still kept once
+	for i = 1, 20 do stop(W, 400 + i, { 5 }) end
+	ev = pick.evaluate(100, fakeReader(W), {})
+	eq(#ev.candidates, 21)
+	eq(#ev.errors, 1, "one error, not one a stop")
 	-- a home whose type is 1 (a number BHP's fallback would take for a home) is not counted
 	W = fresh()
 	local g2 = stop(W, 100, { 7 }, { homeType = 1 })
@@ -1159,6 +1361,8 @@ test("test_residents_nil_counts_none", function()
 		if e:match("residents not read") then found = true end
 	end
 	truthy(found, "errors say the residents were not read")
+	for i = 1, 20 do stop(W, 400 + i, { 5 }) end
+	eq(#pick.evaluate(100, fakeReader(W), {}).errors, 1, "one error, not one a stop")
 	eq(pick.notes(ev)[1].key, "IWB_NO_HOMESTOP")
 end)
 
@@ -2184,7 +2388,10 @@ test("IWB_NO_ROAD: one stop has its own (singular) text", function()
 	local f = assert(io.open(root .. "/strings.json"))
 	local js = f:read("*a")
 	f:close()
-	truthy(js:find('"IWB_NO_ROAD_ONE": "The nearest bus stop is not linked by road."', 1, true), "en singular")
+	truthy(js:find('"IWB_NO_ROAD_ONE": "The bus stop with residents is not linked by road."', 1, true), "en singular")
+	truthy(js:find('"IWB_NO_ROAD_ONE": "住人のいるバス停は、道路でつながっていません。"', 1, true), "ja, one")
+	truthy(js:find('"IWB_NO_ROAD": "None of the {n} bus stops checked is linked by road."', 1, true), "en")
+	truthy(js:find('"IWB_NO_ROAD": "調べた {n} か所のバス停は、どれも道路でつながっていません。"', 1, true), "ja")
 	local n = 0
 	for _ in js:gmatch('"IWB_NO_ROAD_ONE"') do n = n + 1 end
 	eq(n, 2, "in ja and en")
