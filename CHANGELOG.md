@@ -12,7 +12,7 @@ All notable changes to Auto Commuter Bus Line to Industry are recorded here. The
   from the nearer end of the line, with the depot's name and the distance, in
   case you forgot to build one nearby. "Show depot" moves the camera to that
   depot. A new line is then made without buses, so that you can build a depot
-  first; "Add buses" buys them from the far depot all the same.
+  nearby first. To use the far depot anyway, press "Add buses".
 
 ### Fixed
 - Long lines of text in the dialog wrap instead of being cut at its right
