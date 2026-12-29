@@ -9,7 +9,7 @@ All notable changes to Auto Commuter Bus Line to Industry are recorded here. The
 
 ### Added
 - A yellow note when the road depot the buses would come from is 2 km or more
-  from the nearer end of the line, with the depot's name and the distance, in
+  from the line's nearest stop, with the depot's name and the distance, in
   case you forgot to build one nearby. "Show depot" moves the camera to that
   depot. A new line is then made without buses, so that you can build a depot
   nearby first. To use the far depot anyway, press "Add buses".

@@ -10,7 +10,7 @@ Workers raise an industry's production, but they come only by passenger line, so
 - Make the line: the line from the town stop to the industry's stop is made, the buses are bought, and the line window opens.
 - When the industry already has a bus line, the dialog shows its name, its buses by model and the age of the oldest one. "Add buses" adds the chosen number of the chosen bus; "Replace" replaces every bus on the line with the chosen bus, after a confirmation.
 
-It builds no stops, depots or roads. Buses need a road depot connected to the line. Without one the line is made all the same but no bus is bought: the dialog stays open and says why; build the depot and press "Add buses". When the depot the buses would come from is 2 km or more from the nearer end of the line, a yellow note gives its name and the distance, in case you forgot to build one nearby, and "Show depot" moves the camera to it. For a new line, the note appears once the line is made; no bus is bought until you press "Add buses". When no stop has residents in its range, or no such stop is linked by road, a yellow note says so: place a stop in a town, then open the dialog again.
+It builds no stops, depots or roads. Buses need a road depot connected to the line. Without one the line is made all the same but no bus is bought: the dialog stays open and says why; build the depot and press "Add buses". When the depot the buses would come from is 2 km or more from the line's nearest stop, a yellow note gives its name and the distance, in case you forgot to build one nearby, and "Show depot" moves the camera to it. For a new line, the note appears once the line is made; no bus is bought until you press "Add buses". When no stop has residents in its range, or no such stop is linked by road, a yellow note says so: place a stop in a town, then open the dialog again.
 
 The section is not shown for the Fishing Grounds, the Oil Platform and the Sand Dredger, which have no stop for buses.
 
@@ -30,7 +30,7 @@ Transport Fever 3 の MOD です。**ボタン 1 つで、町から産業へ通�
 - 路線を作る：町のバス停から産業の停留所までの路線を作り、バスを買って、路線ウィンドウを開きます。
 - 産業にバス路線がすでにあるときは、路線の名前、型ごとの台数、いちばん古いバスの年数を出します。「バスを追加」で、選んだバスを選んだ台数だけ追加します。「置き換え」で、確認のあと、路線のバスを全部、選んだバスに置き換えます。
 
-停留所・車庫・道路は建てません。バスには、路線につながった道路車庫が要ります。車庫が無くても路線は作りますが、バスは買いません。そのときはダイアログが残り、理由を出します。車庫を設置してから「バスを追加」を押してください。バスの出る車庫が、路線の近いほうの端から 2 km 以上離れているときは、車庫の名前と距離を黄色の文で知らせます。近くに車庫を設置し忘れたときに気づけます。「車庫を見る」を押すと、カメラがその車庫へ動きます。新しい路線では、路線を作ったあとにこの文が出ます。「バスを追加」を押すまで、バスは買いません。範囲に住人のいるバス停が無いとき、または道路でつながっていないときは、黄色の文で知らせます。町にバス停を設置してから、もう一度ダイアログを開いてください。
+停留所・車庫・道路は建てません。バスには、路線につながった道路車庫が要ります。車庫が無くても路線は作りますが、バスは買いません。そのときはダイアログが残り、理由を出します。車庫を設置してから「バスを追加」を押してください。バスの出る車庫が、路線のいちばん近い停留所から 2 km 以上離れているときは、車庫の名前と距離を黄色の文で知らせます。近くに車庫を設置し忘れたときに気づけます。「車庫を見る」を押すと、カメラがその車庫へ動きます。新しい路線では、路線を作ったあとにこの文が出ます。「バスを追加」を押すまで、バスは買いません。範囲に住人のいるバス停が無いとき、または道路でつながっていないときは、黄色の文で知らせます。町にバス停を設置してから、もう一度ダイアログを開いてください。
 
 漁場・石油プラットフォーム・砂利採取場には、バスの止まれる乗り場が無いので、セクションは出ません。
 
