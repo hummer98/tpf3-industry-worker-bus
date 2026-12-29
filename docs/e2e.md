@@ -42,7 +42,7 @@ python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus press '{"button": "
 
 ## 遠い車庫
 
-- 判定は `pick.depotCheck`: ゲームが選んだ車庫（`findBestDepotForLine`）と、路線の停車のうちいちばん近いものとの直線の距離が 2,000 m 以上（`pick.DEPOT_FAR`、仮の値）。車庫の位置は建物（construction）の箱の中心、停車の位置は station の最初の利用圏の中心（産業の乗り場には利用圏が無いので、station の箱の中心、それも無ければ建物の transf）。
+- 判定は `pick.depotCheck`: ゲームが選んだ車庫（`findBestDepotForLine`）と、路線の停車のうちいちばん近いものとの直線の距離が 2,000 m 以上（`pick.DEPOT_FAR`、仮の値）。車庫の位置は建物（construction）の箱の中心、停車の位置は station の最初の利用圏の中心（産業の乗り場には利用圏が無いことがあるので、そのときは station の箱の中心、それも無ければ建物の transf）。
 - 車庫か停車の位置が読めなければ、遠いとは言わずに買い、ログに 1 行（`[IWB] how far depot … was not read`）。読めない停車が 1 つでもあって残りの停車から遠いときも同じ（読めない停車が近いかもしれないため）。`state` の `errors[]` にも出る。
 - 買う直前に 1 回だけ判定し、頼んだ台数の全部をその車庫で買う。遠くて、「バスを追加」を押したときにその車庫の注意が出ていなければ、買わずに `why = "fardepot"` で止まる。「路線を作る」では、遠ければいつも止まる。
 - 注意の下のボタン「車庫を見る」は `press '{"button":"showdepot"}'` でも押せる。カメラの x・y だけを動かし、送った値と読み返しを `view.depot` に残す。車庫がもう無ければ（`why` が `gone`）動かさず、判定し直し、結果の行が遠い車庫の文なら消す（`lastResult` は残る）。
