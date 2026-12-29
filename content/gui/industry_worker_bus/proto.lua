@@ -36,8 +36,8 @@ local KINDS = {
 		return nil, "1, 2, 3 or 4"
 	end,
 	button = function(v)
-		if v == "create" or v == "add" or v == "replace" then return v end
-		return nil, "create, add or replace"
+		if v == "create" or v == "add" or v == "replace" or v == "showdepot" then return v end
+		return nil, "create, add, replace or showdepot"
 	end,
 }
 
@@ -59,7 +59,7 @@ proto.COMMANDS = {
 		description = "choose the bus (model id) and/or the count (1-4) in the open dialog" },
 	press = { tag = "changes", args = { button = { kind = "button", required = true } },
 		description = "press create, add or replace in the open dialog (replace also presses the confirmation's "
-			.. "replace)" },
+			.. "replace), or showdepot, the button under the far depot's note" },
 	close = { tag = "changes", args = {}, description = "close the dialog, as its close button" },
 }
 

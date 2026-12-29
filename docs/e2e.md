@@ -36,8 +36,16 @@ python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus press '{"button": "
 
 - 路線ができて、頼んだ台数を全部買えたとき（`lastResult` の `action` が `create`・`why` が無し・`line` がある・`bought` = `wanted`）だけ、ダイアログを閉じ（`close()`、印も消える）、続けて作った路線の路線ウィンドウを `react.fireEvent(nil, "selectEntity", {entity = line, stack = true})` で開く（バニラの路線管理の「路線ウィンドウを開く」と同じ、manager_window.tl 2270〜2281）。`stack = true` なので産業ウィンドウは残る。
 - 失敗（`nodepot`・`refused`・`notime`・`noterminal`・`linecreate`）と、買えた台数が足りないときは、ダイアログを残して理由を出す（今までどおり）。
+- 車庫が遠くて止まったとき（`fardepot`。下の「遠い車庫」）も、ダイアログを残す。失敗ではないので、ログの行は出ない。
 - これはコマンドの答えの callback の中で走る。そこから送った `selectEntity` で路線ウィンドウが開くかは記録が無い【推測】ので、e2e で見る: `lastResult.closed`（閉じたら true）、`lastResult.lineWindow`（`sent`: fireEvent がエラーなく返ったか・`line`・`why`: エラーの文）。`sent: true` でも開いたとは限らない。開いたかは frame で見る。閉じる（`removeAllWindows`・確認のダイアログ・`removeZone`）も同じ callback の中で走る（これまで callback でしていたのは作り直しと bridge の書き込みだけ）ので、ダイアログが消えたかも frame で見る。どちらかが効かなければ、次の手は、閉じると開くをまとめて 1 つの `react.enqueueJoin` に入れる形。
 - 答えが返る前にダイアログを閉じていたときは、閉じも開きもしない（`lastResult.closed` は無し）。ただし、閉じたあと同じ産業のダイアログを開き直していたら、結果はその開き直したダイアログに入り（上の「しくみ」）、そのダイアログを閉じて路線ウィンドウを開く。別の産業のダイアログが開いていれば、そのダイアログはそのまま。
+
+## 遠い車庫
+
+- 判定は `pick.depotCheck`: ゲームが選んだ車庫（`findBestDepotForLine`）と、路線の停車のうちいちばん近いものとの直線の距離が 2,000 m 以上（`pick.DEPOT_FAR`、仮の値）。車庫の位置は建物（construction）の箱の中心、停車の位置は station の最初の利用圏の中心（産業の乗り場には利用圏が無いので、station の箱の中心、それも無ければ建物の transf）。
+- 車庫か停車の位置が読めなければ、遠いとは言わずに買い、ログに 1 行（`[IWB] how far depot … was not read`）。読めない停車が 1 つでもあって残りの停車から遠いときも同じ（読めない停車が近いかもしれないため）。`state` の `errors[]` にも出る。
+- 買う直前に 1 回だけ判定し、頼んだ台数の全部をその車庫で買う。遠くて、「バスを追加」を押したときにその車庫の注意が出ていなければ、買わずに `why = "fardepot"` で止まる。「路線を作る」では、遠ければいつも止まる。
+- 注意の下のボタン「車庫を見る」は `press '{"button":"showdepot"}'` でも押せる。カメラの x・y だけを動かし、送った値と読み返しを `view.depot` に残す。車庫がもう無ければ（`why` が `gone`）動かさず、判定し直す。
 
 ## ダイアログの大きさ（layout）
 
@@ -61,7 +69,7 @@ python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus press '{"button": "
 | `result` | `seq`（必須） | reads | 前の命令の報告を seq で読む（答えが `queued` だったとき） |
 | `open` | `industry`（必須） | changes | セクションのボタンと同じ。開いているダイアログは閉じて開き直す（停留所タブを開いておく） |
 | `choose` | `model`・`count`（1〜4）のどちらか・両方 | changes | ComboBox と Segmented Control。`model` は `busChoice.list` にある model id |
-| `press` | `button`: `create`・`add`・`replace` | changes | ボタンを押す。`replace` は確認のダイアログを出し、その「置き換え」まで押す（確認のダイアログはそこで閉じる。答えの `confirm` に確認の本文・台数・型）。押せないとき `sent: false` と `why`。`create`・`add` は送ったところで `sent: true` を返し、結果は `state` の `lastResult` で見る |
+| `press` | `button`: `create`・`add`・`replace`・`showdepot` | changes | ボタンを押す。`replace` は確認のダイアログを出し、その「置き換え」まで押す（確認のダイアログはそこで閉じる。答えの `confirm` に確認の本文・台数・型）。押せないとき `sent: false` と `why`。`create`・`add` は送ったところで `sent: true` を返し、結果は `state` の `lastResult` で見る。`showdepot` は、遠い車庫の注意の下の「車庫を見る」（作業中も押せる。`sent: false` の `why`: `nobutton` = 注意が出ていない・`gone` = 車庫がもう無い・`noplace` = 位置が読めない・`camera` = カメラが断った） |
 | `close` | なし | changes | ダイアログの × と同じ |
 
 ## state の欄
@@ -74,13 +82,13 @@ python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus press '{"button": "
 - `homeStop`: `group`・`name`・`residents`・`dist`（産業からの直線、m）・`path`（`ok`・`unknown`。路線があるときは `line`）・`pos`（`x`・`y`・`z`）・`fromLine`（路線の停留所を出したとき true）・`arrives`（`there`・`back`。経路の最後の edge の端に、行き先の node があったか: `true`＝あった、`false`＝端は読めたが無かった、無し＝読めない（edge の端の node が 1 つも読めないときも）・経路が無い。`there`・`back` が両方とも無しなら `arrives` そのものが無い。`false` も今は `unknown` 扱い）。
 - `candidates[]`: 調べる順 = `score` の大きい順（同じなら近い順、次に駅グループの番号順）。そのあとに、住人はいるが距離の読めない候補（住人の多い順）、住人 0 の候補（近い順）。`group`・`name`・`dist`・`residents`（全部の候補にある）・`score`（`residents` ÷ `dist`²。`dist` は m で、1 m 未満は 1 m として割る。住人 0・距離の読めない候補は無し）・`excluded`（`noresidents` = 住人 0・`noroad` = 道でつながらない・`notchecked` = 経路を調べる 10 個を超えた。選ばれたものと、それより後ろの住人のいる候補は無し）。`checked`: 経路を調べた候補の数。路線があるときは無い（5 章の探索をしない）。
 - `busChoice`: `model`・`step`（1・2・3、売っていなければ 0）・`from`（1・2 は元の車両の entity、3 は騒音の値）・`skipped[]`（`step`・`why` = `none`・`notonsale`）・`list[]`（`model`・`name`・`capacity`・`noise`・`from`）。
-- `existingLine`: `line`・`name`・`all[]`・`models[]`（`model`・`name`・`n`）・`oldest`（`age`・`purchaseTime`・`vehicle`。読めないとき・バス 0 台は無し）・`saved`・`depot`（`depotFor` の答え、無ければ無し）・`buses`（バスの台数）。
+- `existingLine`: `line`・`name`・`all[]`・`models[]`（`model`・`name`・`n`）・`oldest`（`age`・`purchaseTime`・`vehicle`。読めないとき・バス 0 台は無し）・`saved`・`depot`（`depotFor` の答え、無ければ無し）・`farDepot`（遠いときだけ。`depot`・`m` = いちばん近い停車までの直線、m・`name`、読めなければ無し）・`buses`（バスの台数）。
 - `buttons`: `create`・`add`・`replace` ごとに `shown`・`enabled`・`why`（`busy`・`nobus`・`nothing`・`nostop`・`hidden`）。ダイアログがその産業で開いていて答えを待っているときは `busy`。
-- `notes[]`: 出る注意の行のキー（`IWB_NO_HOMESTOP`・`IWB_NO_ROAD`（調べて道でつながらなかった停留所が 1 つなら `IWB_NO_ROAD_ONE`）・`IWB_NODEPOT`・`IWB_NO_BUS_MODEL`）。
-- `errors[]`: 読めなかったもの（`LandUseType.RESIDENTIAL not read`・`residents not read`・`the industry's position not read`・`age of vehicle … not read` など）。
+- `notes[]`: 出る注意の行のキー（`IWB_NO_HOMESTOP`・`IWB_NO_ROAD`（調べて道でつながらなかった停留所が 1 つなら `IWB_NO_ROAD_ONE`）・`IWB_NODEPOT`・`IWB_FARDEPOT`（車庫の名前が読めなければ `IWB_FARDEPOT_NONAME`。`IWB_NODEPOT` とは同時に出ない）・`IWB_NO_BUS_MODEL`）。
+- `errors[]`: 読めなかったもの（`LandUseType.RESIDENTIAL not read`・`residents not read`・`the industry's position not read`・`age of vehicle … not read`・`how far depot … is not read` など）。
 - `ms`: 判定にかかった時間（`api.type.Clock` を 1 つ作り、その読みの差）。100 ms を超えたら `[IWB]` の行を 1 回ログに出す。
 - `saved`: その産業の記録の路線（いまも路線のときだけ）。
-- ダイアログの側から: `dialog`（`open`・`industry`・`mode`・`model`・`count`・`busy`・`confirm`（`text`・`n`・`model`）・`stopGroup`・`stopName`・`residents`・`dist`・`busStep`・`line`・`notes[]`・`result`（結果の行のキー））、`dialogs`（開いている数、0 か 1）、`view`（`camera`: `sent`・`read`・`error`、`mark`: `how`（`zone` = setZoneCircle の円、`points` = debug.draw の点の輪。`dialog.lua` の `MARK.how` で切り替える。初めは `zone`）・`drawn`・`center`（x・y）・`radius`（円・輪の半径 m）・`key`（zone のとき。`hummer_iwb_mark`）・`layer`・`points`（points のとき。層と描いた点の数）・`why`、`cameraNow`: いま読んだカメラの x・y）、`lastResult`（`action`・`industry`・`line`・`bought`・`wanted`・`replaced`・`refused`・`why`・`error`・`vehicles[]`・`model`、作ったあとに閉じたとき `closed`・`lineWindow`（`sent`・`line`・`why`）。ダイアログを閉じたあとも残る）、`layout`（ダイアログが開いている間だけ。下の「ダイアログの大きさ（layout）」）。
+- ダイアログの側から: `dialog`（`open`・`industry`・`mode`・`model`・`count`・`busy`・`confirm`（`text`・`n`・`model`）・`stopGroup`・`stopName`・`residents`・`dist`・`busStep`・`line`・`notes[]`・`result`（結果の行のキー））、`dialogs`（開いている数、0 か 1）、`view`（`camera`: `sent`・`read`・`error`、`mark`: `how`（`zone` = setZoneCircle の円、`points` = debug.draw の点の輪。`dialog.lua` の `MARK.how` で切り替える。初めは `zone`）・`drawn`・`center`（x・y）・`radius`（円・輪の半径 m）・`key`（zone のとき。`hummer_iwb_mark`）・`layer`・`points`（points のとき。層と描いた点の数）・`why`、`depot`: 「車庫を見る」で最後に送ったもの（`depot`・`sent`・`read`・`error`。押していなければ無し）、`cameraNow`: いま読んだカメラの x・y）、`lastResult`（`action`・`industry`・`line`・`bought`・`wanted`・`replaced`・`refused`・`why`・`error`・`farDepot`（`why` が `fardepot` のとき。形は `existingLine.farDepot` と同じ）・`vehicles[]`・`model`、作ったあとに閉じたとき `closed`・`lineWindow`（`sent`・`line`・`why`）。ダイアログを閉じたあとも残る）、`layout`（ダイアログが開いている間だけ。下の「ダイアログの大きさ（layout）」）。
 
 ## 最初に読むもの（仕様 14 章。ゲームが要る）
 
@@ -95,3 +103,4 @@ python3 tf3ctl.py --owner bhp mod hummer_industry_worker_bus press '{"button": "
 7. 停留所タブ（2026-12-08 のテストプレイの問 2 = A）: `window --entity <産業の乗り場の station>` のあと frame を撮り、産業ウィンドウが停留所タブで開き、タブの中の通知の下・待合室とターミナルの一覧の上（IPD・AAT のカードより上）に「通勤バス」のセクションとボタンが出るか。産業タブにはセクションが無いか（`window --entity <産業>` の frame）。町の停留所の駅ウィンドウ（`window --entity <町の停留所の station>`）に出ないか。読む値: `state '{"group": <産業の駅グループ>}'` の `stopSection.shown` が true・`industry` が産業、`state '{"group": <町の停留所の駅グループ>}'` の `stopSection.shown` が false。
 8. 作成のあと（問 1 = A）: 車庫のある地図で `open` → `press create`（台数 1）→ 2 秒おいて `state` の `dialog.open` が false・`dialogs` が 0・`lastResult` の `line`・`bought` = `wanted`・`closed` が true・`lineWindow.sent`。frame で、IWB のダイアログが消え、作った路線の路線ウィンドウが開き、産業ウィンドウも残っているか。路線ウィンドウが出なければ、callback の中からの `selectEntity` が効いていない（次の手は join に回してから送る形）。車庫の無い地図（または台数 4 で一部が断られる）では、ダイアログが残り、理由の行が出て、路線ウィンドウは開かないか。
 9. ダイアログの幅（2026-12-09 のテストプレイ、「窓サイズはdynamicにできないんでしたっけ」「作ってみて」）: 長い名前のバス（例「ザウアー・トゥッシャー（10人）」）が売られているセーブで、`open` → `choose '{"model": <長い名前の model>}'` → 1 秒おいて `state … --read-only` の `layout` を読む。合格: `busInside` が true・`insideOf` が `visible`（`missing` に `window`・`content`・`bus`・`scale` のどれかが出ていたら、判定できないので不合格ではなく new-bug）、ウィンドウの幅は frame で読み、440〜600 UI px（`visible.w` ÷ `scale` が frame の幅と ±3 UI px で合うかも見る。`content.w` と `window.w` は記録する）、`title` が「通勤バス」（en は「Worker bus」）、`industryLine` が「産業: <産業の名前>」。短い名前のバスに `choose` し直して、幅が 440 に戻るか（戻らなくても不合格にはしない。記録する）。frame で、ComboBox がダイアログの右の端を越えていないか・ダイアログが産業ウィンドウに重なっていないか・題が切れていないか。ja と en、字の大（`--lang`、字の大きさの設定）で 1 回ずつ。iwb.css.lua は sizes.lua を require して大きさの規則を作る（スタイルシートの状態で require が通る記録は無い）。frame でダイアログの幅が 440〜600、長い名前のバスで ComboBox が 600 − 8×2 − 90 − 10 = 492 UI px で止まっていれば通っている。stdout に `[IWB] iwb.css.lua: sizes.lua not read` が出ていたら new-bug。開いた一覧のはみ出しは、この e2e の外（手動ゲーム内確認でユーザーに一覧を開いてもらう）。ComboBox の maxSize が効かず `busInside` が false なら、ComboBox の中の字（項目の TextView）にも maxSize を付ける形を次に試す。
+10. 遠い車庫: 産業の近くに車庫が無く、2 km 以上離れた所につながった車庫が 1 つある地図で、`open` → `press create`（台数 1）→ `state`。合格: `lastResult` の `why` が `fardepot`・`bought` が 0・`line` がある・`farDepot` の `depot`・`m`・`name`、`existingLine.farDepot` が同じ値、`dialog.open` が true、`dialog.notes` に `IWB_FARDEPOT`、`dialog.result` が `IWB_WHY_FARDEPOT`。`press showdepot` → `view.depot.sent` と `cameraNow` の差が 1 m 以内で、ダイアログが開いたまま。`press add` → `bought` が 1 で、路線は 1 本のまま。frame で、注意と結果の文が折り返して切れず、「車庫を見る」が注意のすぐ下にあるか（ja と en、字の小と大）。stdout に ERROR と `[IWB] create for industry` の行が無いか。

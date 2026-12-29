@@ -132,7 +132,7 @@ local function stateOf(ctx, ev, rep, saved)
 		local models = {}
 		for _, r in ipairs(ex.models or {}) do models[#models + 1] = { model = r.model, name = r.name, n = r.n } end
 		out.existingLine = { line = ex.line, name = ex.name, all = arr(ctx, ex.all), models = arr(ctx, models),
-			oldest = ex.oldest, saved = ex.saved == true, depot = ex.depot, buses = #(ex.buses or {}) }
+			oldest = ex.oldest, saved = ex.saved == true, depot = ex.depot, farDepot = ex.farDepot, buses = #(ex.buses or {}) }
 	end
 	local d = rep and type(rep.dialog) == "table" and rep.dialog or nil
 	local open = d and d.open == true and d.industry == ev.industry

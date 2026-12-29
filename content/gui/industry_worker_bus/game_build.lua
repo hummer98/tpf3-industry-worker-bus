@@ -5,7 +5,7 @@
 --
 -- Taken from Bus & Tram Hub Planner (bus_hub_planner/game_build.lua):
 -- send, passengerConfig, vehicleModes, alternativesFor, makeLine, partFor,
--- configFor, gameTime, depotFor, buyConsist (as buyBus), replaceVehicle
+-- configFor, gameTime, buyConsist (as buyBus), replaceVehicle
 -- (as replaceBus), and the answer of makeLineCreateCmd as build.run reads
 -- it. Changed here: a line whose stops did not all get a terminal is not
 -- sent (spec 7.1 1: the engine asserted on a stop with none; BHP's
@@ -204,16 +204,15 @@ local function configFor(model, t)
 end
 
 -- Buys one bus of the model for the line and sends it there (BHP's
--- buyConsist for a bus): the depot the game finds for the line
--- (read.depotFor), the purchase time the game time now (never 0), then
--- makeVehicleSetLineCmd(vehicle, line, 0). done(true, nil, info) or
--- done(false, "nodepot" | "notime" | "refused" | "setline", info); info:
--- { depot, vehicle, error }.
-function build.buyBus(line, model, x, y, done)
-	local info = { line = line }
-	local depot = read.depotFor(line, x, y)
-	info.depot = depot
-	if not depot then return done(false, "nodepot", info) end
+-- buyConsist for a bus): at the depot the caller decided on (session.lua:
+-- one for all the buses of a press, so that none comes from another depot
+-- the player was not told of), the purchase time the game time now (never
+-- 0), then makeVehicleSetLineCmd(vehicle, line, 0). done(true, nil, info)
+-- or done(false, "nodepot" (it is no depot any more) | "notime" |
+-- "refused" | "setline", info); info: { depot, vehicle, error }.
+function build.buyBus(line, model, depot, done)
+	local info = { line = line, depot = depot }
+	if not read.isDepot(depot) then return done(false, "nodepot", info) end
 	local okC, cfg, why = pcall(configFor, model, gameTime())
 	if not okC then
 		info.error = tostring(cfg)

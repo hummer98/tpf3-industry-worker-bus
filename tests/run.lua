@@ -87,7 +87,11 @@ local function newWorld()
 		unknownPath = {},
 		canFindPath = true,
 		ages = {},
+		-- the depot the game answers with (nil: none), and every depot that
+		-- stands: where (nil x: not read), its construction, their names
 		depot = 900,
+		depots = { [900] = { x = 0, y = 100, con = 901 } },
+		names = {},
 		residentialEnum = RES,
 		paths = 0,
 	}
@@ -163,7 +167,7 @@ local function fakeReader(W)
 	function R.name(e)
 		if W.groups[e] then return W.groups[e].name end
 		if W.industries[e] then return "Clay pit" end
-		return "?"
+		return W.names[e] or "?"
 	end
 	function R.stopNodes(g) return { g * 10 } end
 	function R.canFindPath() return W.canFindPath end
@@ -196,6 +200,19 @@ local function fakeReader(W)
 		return a
 	end
 	function R.depotFor() return W.depot end
+	function R.isDepot(e) return W.depots[e] ~= nil end
+	function R.depotCenter(e)
+		local p = W.depots[e]
+		if p then return p.x, p.y, p.con end
+	end
+	function R.lineStopPoints(l)
+		local out, missing = {}, 0
+		for _, g in ipairs(W.lines[l] and W.lines[l].groups or {}) do
+			local G = W.groups[g]
+			if G.x then out[#out + 1] = { x = G.x, y = G.y } else missing = missing + 1 end
+		end
+		return out, missing
+	end
 	function R.constructionOfStation(st) return W.stationCon[st] end
 	function R.constructionSubs(con) return W.cons[con] and W.cons[con].subs or {} end
 	function R.isIndustry(e) return W.industries[e] ~= nil end
@@ -248,15 +265,16 @@ local function fakeBuilder(W, answers, defer)
 		end)
 	end
 	local buys = 0
-	function B.buyBus(l, model, x, y, done)
+	function B.buyBus(l, model, depot, done)
 		buys = buys + 1
-		B.sent[#B.sent + 1] = { op = "buy", line = l, model = model }
+		B.sent[#B.sent + 1] = { op = "buy", line = l, model = model, depot = depot }
 		local a = answers.buys and answers.buys[buys]
 		later(function()
 			if a == nil or a == true then
-				if W.depot == nil then return done(false, "nodepot", {}) end
+				if W.depots[depot] == nil then return done(false, "nodepot", {}) end
 				nextId = nextId + 1
 				table.insert(W.lines[l].vehicles, { entity = nextId, models = { model }, purchase = 100 + buys, first = 100 + buys })
+				if W.bought then W.bought(buys) end
 				return done(true, nil, { vehicle = nextId })
 			end
 			done(false, a, { error = a })
@@ -1789,7 +1807,7 @@ local function stubBuildApi(answers)
 	_G.api = {
 		type = {
 			enum = { TransportMode = { BUS = 3 }, Carrier = { ROAD = 1 } },
-			ComponentType = { GAME_TIME = 7 },
+			ComponentType = { GAME_TIME = 7, VEHICLE_DEPOT = 8 },
 			Vec3f = { new = function(x, y, z) return { x = x, y = y, z = z } end },
 			LoadConfig = { new = function() return {} end },
 			TransportVehiclePart = { new = function() return { part = {} } end },
@@ -1798,9 +1816,13 @@ local function stubBuildApi(answers)
 		},
 		res = { modelRep = { get = function() return { metadata = { transportVehicle = { compartments = { {} } } } } end } },
 		engine = {
-			getComponent = function(e, t) if t == 7 then return { gameTime = 123456 } end end,
-			util = { getWorld = function() return 1 end, getPlayer = function() return 42 end,
-				vehicle = { findBestDepotForLine = function() return answers.depot end } },
+			getComponent = function(e, t)
+				if t == 7 then return { gameTime = 123456 } end
+				if t == 8 and e == answers.depot then return {} end
+			end,
+			entityExists = function(e) return e == answers.depot or e == 901 end,
+			-- (no vehicle.findBestDepotForLine: buyBus must not ask again)
+			util = { getWorld = function() return 1 end, getPlayer = function() return 42 end },
 		},
 		cmd = {
 			makeLineCreateCmd = cmd("create"), makeVehicleBuyCmd = cmd("buy"),
@@ -1832,7 +1854,7 @@ test("game_build: the answers are read as BHP reads them (entities[1][1], result
 	local sent
 	build, sent = stubBuildApi({ depot = 900, buy = { ok = true, res = { resultVehicleEntity = 77 } }, setline = { ok = true } })
 	local r
-	build.buyBus(700, 11, 1, 2, function(ok, why, info) r = { ok, why, info } end)
+	build.buyBus(700, 11, 900, function(ok, why, info) r = { ok, why, info } end)
 	eq(r[1], true)
 	eq(r[3].vehicle, 77)
 	eq(sent[1].name, "buy")
@@ -1846,16 +1868,18 @@ test("game_build: the answers are read as BHP reads them (entities[1][1], result
 	eq(sent[2].args[3], 0)
 	-- setline refused: "setline"
 	build = stubBuildApi({ depot = 900, buy = { ok = true, res = { resultVehicleEntity = 77 } }, setline = { ok = false } })
-	build.buyBus(700, 11, 1, 2, function(ok, why) r = { ok, why } end)
+	build.buyBus(700, 11, 900, function(ok, why) r = { ok, why } end)
 	eq(r[2], "setline")
 	-- no vehicle in the answer: "refused", no setline sent
 	build, sent = stubBuildApi({ depot = 900, buy = { ok = true, res = {} } })
-	build.buyBus(700, 11, 1, 2, function(ok, why) r = { ok, why } end)
+	build.buyBus(700, 11, 900, function(ok, why) r = { ok, why } end)
 	eq(r[2], "refused")
 	eq(#sent, 1)
-	-- no depot: nothing sent
+	-- the depot is gone, or its id is another thing's now: nothing sent
 	build, sent = stubBuildApi({})
-	build.buyBus(700, 11, 1, 2, function(ok, why) r = { ok, why } end)
+	build.buyBus(700, 11, 900, function(ok, why) r = { ok, why } end)
+	eq(r[2], "nodepot")
+	build.buyBus(700, 11, 901, function(ok, why) r = { ok, why } end)
 	eq(r[2], "nodepot")
 	eq(#sent, 0)
 	-- replaceBus: makeVehicleReplaceCmd on the vehicle
@@ -2898,7 +2922,7 @@ test("ja texts: 置き換え buttons, 道路車庫, no 入れ替・道路の車�
 	eq(val("IWB_REPLACE_OK"), "置き換え")
 	truthy(val("IWB_NODEPOT"):find("道路車庫", 1, true))
 	truthy(val("IWB_WHY_NODEPOT"):find("道路車庫", 1, true))
-	truthy(val("IWB_WHY_NODEPOT"):find("車庫を建設してから", 1, true))
+	truthy(val("IWB_WHY_NODEPOT"):find("車庫を設置してから", 1, true))
 end)
 
 test("game_read: the stop's construction, its subconstructions, an industry", function()
@@ -3612,6 +3636,480 @@ test("the replace confirmation's title is the dialog's title (no industry)", fun
 	F.done()
 	package.loaded[P .. "replace_dialog.lua"] = savedRd
 	if not ok then error(err, 0) end
+end)
+
+------------------------------------------------------------------------
+-- a depot far from the line (spec 15.5)
+------------------------------------------------------------------------
+
+-- basic() with the game's depot 900 so far (m) from the town's stop, on
+-- the side away from the industry (the stop at x = 300, the industry at 0)
+local function farWorld(m)
+	local W, g = basic()
+	W.depots[900] = { x = 300 + (m or 2700), y = 0, con = 901 }
+	W.names[900] = "Mill Depot"
+	return W, g
+end
+
+local function keysOf(s)
+	local out = {}
+	for _, n in ipairs(s.notes) do out[#out + 1] = n.key end
+	return table.concat(out, ",")
+end
+
+-- deps with a log and a camera that keep what they are given
+local function farDeps(W, B)
+	local d = deps(W, B)
+	d.logs, d.shown, d.looked, d.cleared = {}, 0, {}, 0
+	d.log = function(key, msg) d.logs[#d.logs + 1] = key .. " " .. msg end
+	d.view = { show = function() d.shown = d.shown + 1 return { mark = { drawn = true } } end,
+		clear = function() d.cleared = d.cleared + 1 end,
+		look = function(x, y)
+			d.looked[#d.looked + 1] = { x = x, y = y }
+			return { sent = { x = x, y = y }, read = { x = x, y = y } }
+		end }
+	return d
+end
+
+test("test_far_depot_from_2000_m_to_the_nearest_stop", function()
+	local W, g = farWorld(1999)
+	line(W, 50, { g, 120 })
+	local function check() return pick.depotCheck(50, 300, 0, fakeReader(W)) end
+	eq(check().far, false, "1999 m")
+	eq(check().m, 1999)
+	W.depots[900].x = 300 + 2000
+	eq(check().far, true, "2000 m")
+	eq(check().m, 2000)
+	eq(check().depot, 900)
+	-- just under: told as it is judged, not by the rounded number
+	W.depots[900].x = 300 + 1999.9
+	eq(check().far, false)
+	-- far from the town's stop, near the industry's
+	W.depots[900].x = -1900
+	eq(check().far, false, "the industry's stop is 1900 m away")
+	-- the third stop is the near one
+	local g3 = stop(W, 9000, { 1 })
+	line(W, 51, { g, 120, g3 })
+	W.depots[900].x = 9500
+	eq(check().far, true)
+	eq(pick.depotCheck(51, 300, 0, fakeReader(W)).far, false, "near the third stop")
+	-- none
+	W.depot = nil
+	eq(check().far, false)
+	eq(check().depot, nil)
+end)
+
+test("test_far_depot_place_not_read_buys_without_a_note", function()
+	local function unread(change)
+		local W, g = farWorld()
+		line(W, 50, { g, 120 }, nil)
+		store.save(100, 50)
+		change(W, g)
+		local B = fakeBuilder(W)
+		local d = farDeps(W, B)
+		local s = session.open(100, d)
+		eq(keysOf(s), "", "no note")
+		truthy(table.concat(s.ev.errors, "\n"):find("depot 900", 1, true), "the read port has it")
+		session.press(s, "add", d)
+		eq(B.count("buy"), 1, "bought")
+		eq(s.lastResult.why, nil)
+		eq(#d.logs, 1, "one line in the log")
+		truthy(d.logs[1]:find("900", 1, true))
+	end
+	unread(function(W) W.depots[900].x = nil end)
+	unread(function(W, g) W.groups[g].x, W.groups[120].x = nil, nil end)
+	-- one stop not read: it may be the near one, so the rest do not make it far
+	unread(function(W) W.groups[120].x = nil end)
+end)
+
+test("test_far_depot_name", function()
+	local W, g = farWorld(2349)
+	line(W, 50, { g, 120 })
+	store.save(100, 50)
+	local s = session.open(100, deps(W))
+	eq(keysOf(s), "IWB_FARDEPOT")
+	eq(s.notes[1].values.depot, "Mill Depot")
+	eq(s.notes[1].values.km, "2.3")
+	eq(s.ev.existingLine.farDepot.m, 2349)
+	eq(s.ev.existingLine.farDepot.name, "Mill Depot")
+	eq(s.ev.existingLine.farDepot.depot, 900)
+	eq(session.report(s).notes[1], "IWB_FARDEPOT")
+	for _, bad in ipairs({ "?", "", "  " }) do
+		W.names[900], W.names[901] = bad, "Road Depot"
+		s = session.open(100, deps(W))
+		eq(s.notes[1].values.depot, "Road Depot", "the building's name for '" .. bad .. "'")
+		W.names[901] = bad
+		s = session.open(100, deps(W))
+		eq(keysOf(s), "IWB_FARDEPOT_NONAME", "'" .. bad .. "'")
+		eq(s.notes[1].values.km, "2.3")
+		eq(s.ev.existingLine.farDepot.name, nil)
+	end
+	eq(text.COLOR.IWB_FARDEPOT, "yellow")
+	eq(text.COLOR.IWB_FARDEPOT_NONAME, "yellow")
+	-- no depot: today's note alone
+	W.depot = nil
+	eq(keysOf(session.open(100, deps(W))), "IWB_NODEPOT")
+end)
+
+test("test_far_depot_line_there_add_buys_at_once", function()
+	local W, g = farWorld()
+	line(W, 50, { g, 120 }, { { models = { 11 }, purchase = 5 } })
+	local B = fakeBuilder(W)
+	local d = farDeps(W, B)
+	local s = session.open(100, d)
+	eq(keysOf(s), "IWB_FARDEPOT", "told at open")
+	eq(session.buttons(s).add.enabled, true)
+	session.choose(s, nil, 3)
+	session.press(s, "add", d)
+	eq(B.count("buy"), 3, "one press buys them all")
+	eq(s.lastResult.bought, 3)
+	eq(s.lastResult.why, nil)
+	eq(#d.logs, 0)
+end)
+
+test("test_far_depot_create_keeps_line_buys_nothing_then_add", function()
+	local W = farWorld()
+	local B = fakeBuilder(W)
+	local F = dialogWith(W, B)
+	local logs = 0
+	F.module.deps.log = function() logs = logs + 1 end
+	local ok, err = pcall(function()
+		F.module.open(F.gameCtx, 100)
+		session.choose(session.current(), nil, 2)
+		F.click("IWB_CREATE")
+		local s = session.current()
+		truthy(s, "the dialog stays")
+		eq(B.count("create"), 1)
+		eq(B.count("buy"), 0)
+		eq(#F.events, 0, "no line window")
+		eq(logs, 0, "not a failure: no line in the log")
+		eq(keysOf(s), "IWB_FARDEPOT")
+		eq(s.result.key, "IWB_WHY_FARDEPOT")
+		eq(s.result.values.line, W.lines[700].name)
+		eq(s.result.color, "yellow")
+		eq(F.rep.lastResult.why, "fardepot")
+		eq(F.rep.lastResult.farDepot.depot, 900)
+		eq(F.rep.lastResult.farDepot.m, 2700)
+		eq(F.rep.lastResult.bought, 0)
+		local b = F.buttons()
+		eq(table.concat(b, ","), "IWB_FARDEPOT_SHOW,IWB_ADD,IWB_REPLACE", "the show button under the note")
+		F.click("IWB_ADD")
+		eq(B.count("buy"), 2)
+		eq(B.count("create"), 1, "one line")
+		eq(session.current().result.key, "IWB_DID_ADD")
+	end)
+	F.done()
+	if not ok then error(err, 0) end
+end)
+
+-- a second industry 200 with its own stop 220 at x = 50
+local function secondIndustry(W)
+	W.industries[200] = { con = 201, x = 50, y = 0 }
+	W.cons[201] = { stations = { 210 }, subs = { 200, 210 } }
+	W.stationGroup[210] = 220
+	W.stationCon[210] = 201
+	W.groups[220] = { stations = { 210 }, bus = true, terms = { { { passengers = true, modes = { [3] = true } } } },
+		x = 50, y = 0, z = 0, name = "Other stop" }
+	W.pcs[200] = { type = 2, capacity = 20 }
+end
+
+test("test_far_depot_other_industrys_note_is_no_yes", function()
+	local W, g = farWorld()
+	secondIndustry(W)
+	line(W, 60, { g, 220 })
+	store.save(200, 60)
+	local B = fakeBuilder(W, nil, true)
+	local d = farDeps(W, B)
+	local a = session.open(100, d)
+	session.press(a, "create", d)
+	local b = session.open(200, d)
+	eq(b.ev.existingLine.farDepot.depot, 900, "the same depot's note is on the other dialog")
+	local ev = b.ev
+	B.flush()
+	eq(B.count("buy"), 0)
+	eq(session.lastResult().why, "fardepot")
+	eq(session.lastResult().industry, 100)
+	eq(session.current(), b)
+	eq(b.ev, ev, "the other dialog is as it was")
+	eq(b.result, nil)
+	eq(b.lastResult, nil)
+	eq(b.busy, false)
+end)
+
+test("test_far_depot_closed_before_the_answer", function()
+	local W = farWorld()
+	local B = fakeBuilder(W, nil, true)
+	local d = farDeps(W, B)
+	session.press(session.open(100, d), "create", d)
+	session.close(d)
+	B.flush()
+	eq(B.count("buy"), 0)
+	truthy(W.lines[700], "the line stays")
+	local s = session.open(100, d)
+	eq(keysOf(s), "IWB_FARDEPOT")
+	session.choose(s, nil, 2)
+	session.press(s, "add", d)
+	B.flush()
+	eq(B.count("buy"), 2)
+	eq(#W.lines[700].vehicles, 2, "not twice")
+	-- opened again before the answer: that dialog has no yes either
+	W = farWorld()
+	B = fakeBuilder(W, nil, true)
+	d = farDeps(W, B)
+	session.press(session.open(100, d), "create", d)
+	s = session.open(100, d)
+	B.flush()
+	eq(B.count("buy"), 0)
+	eq(s.result.key, "IWB_WHY_FARDEPOT")
+	eq(keysOf(s), "IWB_FARDEPOT")
+end)
+
+test("test_far_depot_changed_after_open", function()
+	local W, g = farWorld()
+	line(W, 50, { g, 120 }, { { models = { 11 }, purchase = 5 } })
+	W.depots[950] = { x = 9000, y = 0 }
+	-- near at open, then far; and one far depot at open, then another
+	for _, first in ipairs({ 940, 900 }) do
+		W.depots[940] = { x = 0, y = 0 }
+		W.depot = first
+		local B = fakeBuilder(W)
+		local d = farDeps(W, B)
+		local s = session.open(100, d)
+		W.depot = 950
+		session.press(s, "add", d)
+		eq(B.count("buy"), 0, "the first press does not buy")
+		eq(s.result.key, "IWB_WHY_FARDEPOT_ADD")
+		eq(s.lastResult.farDepot.depot, 950)
+		eq(s.ev.existingLine.farDepot.depot, 950, "the note is the new one's")
+		session.press(s, "add", d)
+		eq(B.count("buy"), 1, "the second does")
+		eq(B.sent[#B.sent].depot, 950)
+	end
+end)
+
+test("test_far_depot_every_bus_at_the_depot_first_decided", function()
+	local W, g = farWorld()
+	line(W, 50, { g, 120 }, { { models = { 11 }, purchase = 5 } })
+	W.depots[950] = { x = 0, y = 0 }
+	W.bought = function() W.depot = 950 end
+	local B = fakeBuilder(W)
+	local d = farDeps(W, B)
+	local s = session.open(100, d)
+	session.choose(s, nil, 3)
+	session.press(s, "add", d)
+	eq(B.count("buy"), 3)
+	for _, c in ipairs(B.sent) do eq(c.depot, 900) end
+	-- pulled down after the first: the rest are not bought elsewhere
+	W.depot = 900
+	W.bought = function() W.depot, W.depots[900] = 950, nil end
+	B = fakeBuilder(W)
+	d = farDeps(W, B)
+	s = session.open(100, d)
+	session.choose(s, nil, 3)
+	session.press(s, "add", d)
+	eq(s.lastResult.bought, 1)
+	eq(s.lastResult.why, "nodepot")
+	eq(s.result.key, "IWB_WHY_NODEPOT")
+end)
+
+test("test_far_depot_replace_is_not_asked", function()
+	local W, g = farWorld()
+	line(W, 50, { g, 120 }, { { models = { 11 }, purchase = 5 }, { models = { 11 }, purchase = 6 } })
+	local B = fakeBuilder(W)
+	local d = farDeps(W, B)
+	local s = session.open(100, d)
+	session.press(s, "replace", d)
+	session.confirmReplace(s, d)
+	eq(B.count("replace"), 2)
+	eq(s.lastResult.why, nil)
+end)
+
+test("test_show_depot_moves_the_camera_only", function()
+	local W, g = farWorld()
+	line(W, 50, { g, 120 }, { { models = { 11 }, purchase = 5 } })
+	local d = farDeps(W, fakeBuilder(W, nil, true))
+	local s = session.open(100, d)
+	session.choose(s, 12, 3)
+	local ev = s.ev
+	-- also while a purchase runs
+	session.press(s, "add", d)
+	eq(s.busy, true)
+	eq(session.showDepot(s, d).sent, true)
+	eq(#d.looked, 1)
+	eq(d.looked[1].x, 3000)
+	eq(d.looked[1].y, 0)
+	eq(s.view.depot.depot, 900)
+	eq(s.view.depot.sent.x, 3000)
+	eq(s.view.depot.read.x, 3000)
+	eq(s.view.mark.drawn, true, "the mark's record stays")
+	eq(d.shown, 1, "the mark is not drawn again")
+	eq(d.cleared, 0)
+	eq(s.model, 12)
+	eq(s.count, 3)
+	eq(s.ev, ev, "nothing decided again")
+	eq(session.current(), s)
+end)
+
+test("test_show_depot_gone_decides_again", function()
+	local W, g = farWorld()
+	line(W, 50, { g, 120 }, { { models = { 11 }, purchase = 5 } })
+	local d = farDeps(W)
+	local s = session.open(100, d)
+	session.choose(s, 12, 3)
+	W.depots[900], W.depot = nil, nil
+	local r = session.showDepot(s, d)
+	eq(r.sent, false)
+	eq(r.why, "gone")
+	eq(#d.looked, 0)
+	eq(keysOf(s), "IWB_NODEPOT")
+	eq(s.model, 12)
+	eq(s.count, 3)
+	-- no note, no button: nothing to press
+	eq(session.showDepot(s, d).why, "nobutton")
+	eq(session.showDepot(nil, d).why, "closed")
+	-- its place does not read, or the camera refuses: kept and logged
+	W.depot, W.depots[900] = 900, { x = 3000, y = 0 }
+	s = session.open(100, d)
+	W.depots[900].x = nil
+	eq(session.showDepot(s, d).why, "noplace")
+	eq(#d.logs, 1)
+	W.depots[900].x = 3000
+	d.view.look = function() return { error = "no camera" } end
+	eq(session.showDepot(s, d).sent, false)
+	eq(s.view.depot.error, "no camera")
+	eq(#d.logs, 2)
+end)
+
+test("the depot's button on the camera (dialog.lua): x and y alone, the probe's showdepot", function()
+	local W, g = farWorld()
+	line(W, 50, { g, 120 }, { { models = { 11 }, purchase = 5 } })
+	local F = dialogWith(W)
+	local ok, err = pcall(function()
+		local A = viewApi(1800)
+		local sent = {}
+		_G.api.gui.camera.setCameraData = function(v) sent[#sent + 1] = v end
+		F.module.deps.view = F.module.view
+		F.module.open(F.gameCtx, 100)
+		sent = {}
+		F.click("IWB_FARDEPOT_SHOW")
+		eq(#sent, 1, "one move")
+		eq(sent[1][1], 3000)
+		eq(sent[1][2], 0)
+		eq(sent[1][3], 1800, "the distance as it was")
+		eq(sent[1][5], 0.9)
+		eq(#A.zones, 1, "the stop's mark as it was")
+		eq(#A.removed, 0)
+		eq(F.rep.view.depot.sent.x, 3000, "written for the read port")
+		-- the probe's press runs the same
+		local proto = require(P .. "proto.lua")
+		eq(proto.check("press", { button = "showdepot" }).button, "showdepot")
+		local key = proto.REQ_KEY
+		local bridge = require(P .. "bridge.lua")
+		local get = bridge.env.getData
+		bridge.env.getData = function(k)
+			if k == key then return { requests = { { seq = 1, op = "press", args = { button = "showdepot" } } } } end
+		end
+		bridge.poll(F.gameCtx)
+		bridge.env.getData = get
+		eq(#sent, 2)
+		eq(F.rep.reports[1].result.sent, true)
+		eq(F.rep.dialog.open, true)
+	end)
+	F.done()
+	if not ok then error(err, 0) end
+end)
+
+test("test_ext_state_far_depot", function()
+	local W, g = farWorld()
+	line(W, 50, { g, 120 }, { { models = { 11 }, purchase = 5 } })
+	local ext = loadExt(W)
+	local res = ext.commands.state.run({ industry = 100 }, probeCtx())
+	eq(res.existingLine.depot, 900)
+	eq(res.existingLine.farDepot.depot, 900)
+	eq(res.existingLine.farDepot.m, 2700)
+	eq(res.existingLine.farDepot.name, "Mill Depot")
+	eq(res.notes[1], "IWB_FARDEPOT")
+	W.depots[900].x = 0
+	res = ext.commands.state.run({ industry = 100 }, probeCtx())
+	eq(res.existingLine.farDepot, nil)
+	eq(#res.notes, 0)
+end)
+
+test("game_read: where the depot and a line's stops are", function()
+	local asked = false
+	local function box(x, y) return { bbox = { min = { x = x - 10, y = y - 10 }, max = { x = x + 10, y = y + 10 } } } end
+	local comps = {
+		[1] = { [900] = {} }, -- VEHICLE_DEPOT
+		[2] = { [901] = box(500, 600), [910] = box(70, 80), [31] = box(1, 2), [902] = box(5, 5) }, -- BOUNDING_VOLUME
+		[3] = { [50] = { stops = { { stationGroup = 20, station = 1 }, { stationGroup = 21, station = 0 },
+			{ stationGroup = 22, station = 0 }, { stationGroup = 23, station = 0 }, { stationGroup = 20, station = -1 } } } }, -- LINE
+		[4] = { [20] = { stations = { 29, 30 } }, [21] = { stations = { 31 } }, [22] = { stations = { 32 } },
+			[23] = { stations = { 33 } } }, -- STATION_GROUP
+		-- 31 to 33: an industry's stations have no catchment area
+		[5] = { [29] = { catchmentAreas = { { position = { x = 0, y = 0, z = 0 } } } },
+			[30] = { catchmentAreas = { { position = { x = 300, y = 40, z = 0 } } } },
+			[31] = { catchmentAreas = {} }, [32] = { catchmentAreas = {} } }, -- STATION
+		[6] = { [101] = { transf = { getTransl = function() return { x = 7, y = 8 } end } } }, -- CONSTRUCTION
+	}
+	_G.api = {
+		type = { ComponentType = { VEHICLE_DEPOT = 1, BOUNDING_VOLUME = 2, LINE = 3, STATION_GROUP = 4, STATION = 5,
+			CONSTRUCTION = 6 } },
+		engine = {
+			getComponent = function(e, t) return comps[t][e] end,
+			entityExists = function(e) return e == 900 or e == 902 end,
+			system = { streetConnectorSystem = {
+				getConstructionEntityForDepot = function(d) return d == 900 and 901 or -1 end,
+				getConstructionEntityForStation = function(st)
+					if st == nil then asked = true end
+					return st == 32 and 101 or -1
+				end } },
+		},
+	}
+	package.loaded[P .. "game_read.lua"] = nil
+	local read = require(P .. "game_read.lua")
+	local ok, err = pcall(function()
+		eq(read.isDepot(900), true)
+		eq(read.isDepot(902), false, "another thing")
+		eq(read.isDepot(5), false, "gone")
+		eq(read.isDepot(nil), false)
+		local x, y, con = read.depotCenter(900)
+		eq(x, 500)
+		eq(y, 600)
+		eq(con, 901)
+		eq((read.depotCenter(910)), 70, "no construction: its own box")
+		eq((read.depotCenter(5)), nil)
+		local p, missing = read.lineStopPoints(50)
+		eq(#p, 3)
+		eq(p[1].x, 300, "the stop's own station, not the group's first")
+		eq(p[1].y, 40)
+		eq(p[2].x, 1, "the station's box")
+		eq(p[3].x, 7, "its construction's place")
+		eq(missing, 2, "a station with no place, a stop with no station")
+		eq(asked, false, "the engine is not asked about no station")
+		eq(#read.lineStopPoints(5), 0)
+		-- a build without the call: the depot's own box, no error
+		_G.api.engine.system.streetConnectorSystem.getConstructionEntityForDepot = nil
+		eq((read.depotCenter(910)), 70)
+	end)
+	_G.api = nil
+	package.loaded[P .. "game_read.lua"] = nil
+	if not ok then error(err, 0) end
+end)
+
+test("the far depot's texts, ja and en", function()
+	local f = assert(io.open(root .. "/strings.json"))
+	local js = f:read("*a")
+	f:close()
+	for _, t in ipairs({
+		'"IWB_FARDEPOT": "車庫「{depot}」まで約 {km} km あります。近くに車庫を設置し忘れていませんか？"',
+		'"IWB_FARDEPOT_NONAME": "車庫まで約 {km} km あります。近くに車庫を設置し忘れていませんか？"',
+		'"IWB_FARDEPOT_SHOW": "車庫を見る"',
+		'"IWB_FARDEPOT": "The depot \\"{depot}\\" is about {km} km away. Did you forget to build one nearby?"',
+		'"IWB_FARDEPOT_NONAME": "The depot is about {km} km away. Did you forget to build one nearby?"',
+		'"IWB_FARDEPOT_SHOW": "Show depot"',
+	}) do truthy(js:find(t, 1, true), t) end
+	-- a name with a pattern's characters goes in as it is
+	eq(text.format("「{depot}」{km}", { depot = "50% {km}", km = "2.0" }), "「50% {km}」2.0")
 end)
 
 test("IWB-1: no ranged unpack call is left in the mod's Lua", function()

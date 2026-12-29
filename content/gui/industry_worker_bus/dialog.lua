@@ -60,9 +60,9 @@ local function build()
 	-- the camera and the mark (spec 9). Main thread (open and close run in
 	-- a click or a join), as the camera's calls, so not queued again.
 	local view = {}
-	function view.show(x, y, z)
-		local out = { camera = {}, mark = {} }
-		local distance = nil
+	-- the camera to x, y: { sent, read, error }, and its distance
+	local function moveCamera(x, y)
+		local out, distance = {}, nil
 		local okC, err = pcall(function()
 			local cam = api.gui.camera
 			local cd = cam.getCameraData()
@@ -70,11 +70,21 @@ local function build()
 			-- x and y only: the distance, the angle and the pitch as they are
 			-- (spec 15.1 the filled point 24)
 			cam.setCameraData(api.type.Vec5f.new(x, y, cd.z, cd.w, cd.q))
-			out.camera.sent = { x = x, y = y }
+			out.sent = { x = x, y = y }
 			local back = cam.getCameraData()
-			out.camera.read = { x = back.x, y = back.y }
+			out.read = { x = back.x, y = back.y }
 		end)
-		if not okC then out.camera.error = tostring(err) end
+		if not okC then out.error = tostring(err) end
+		return out, distance
+	end
+	-- the camera alone, the mark left where it is ("車庫を見る")
+	function view.look(x, y)
+		local out = moveCamera(x, y)
+		return out
+	end
+	function view.show(x, y, z)
+		local camera, distance = moveCamera(x, y)
+		local out = { camera = camera, mark = {} }
 		if MARK.how == "points" then
 			local pts, radius = markMod.points(x, y, z, distance)
 			local okM, errM = pcall(function()
@@ -207,6 +217,11 @@ local function build()
 		local s = session.current()
 		if not s then return { sent = false, why = "closed" } end
 		if which == "replace" then return askReplace(s, alsoConfirm) end
+		if which == "showdepot" then
+			local r = session.showDepot(s, deps)
+			changed()
+			return r
+		end
 		local r = session.press(s, which, deps, afterPress)
 		changed()
 		return r
@@ -351,6 +366,11 @@ local function build()
 			for _, n in ipairs(notes) do
 				if n.key ~= "IWB_NO_BUS_MODEL" or not (ev.mode == "new" or ev.mode == "existing") then
 					add(row({ txt(T(n.key, n.values), text.classOf(n.key) .. ", font-scale-body") }))
+					-- (never disabled: looking is harmless while an answer is awaited)
+					if n.show == "depot" then
+						add(row({ builtin.Button{ meta = { class = "secondary" }, content = txt(T("IWB_FARDEPOT_SHOW")),
+							onClick = guard.wrap("press showdepot", function() press("showdepot") end) } }))
+					end
 				end
 			end
 			-- 6. the buttons

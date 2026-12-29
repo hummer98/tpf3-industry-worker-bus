@@ -23,7 +23,8 @@
 --   R.lineStopGroups(line) -> {group}                  R.age(vehicle) -> {age, purchaseTime}
 --   R.depotFor(line, x, y) -> depot                    R.clockMs() -> ms (optional)
 --   R.constructionOfStation(station) -> construction   R.constructionSubs(con) -> {entity}
---   R.isIndustry(entity) -> bool
+--   R.isIndustry(entity) -> bool                       R.isDepot(entity) -> bool (session.lua's)
+--   R.depotCenter(depot) -> x, y, construction         R.lineStopPoints(line) -> {{x, y}}, how many not read
 local consist = require "hummer_industry_worker_bus::/gui/industry_worker_bus/consist.lua"
 
 local pick = {}
@@ -32,6 +33,11 @@ local pick = {}
 -- 15.1 the filled point 5; a provisional value, to be set again from the
 -- state command's ms).
 pick.MAX_PATH_CHECKS = 10
+-- A depot this far (m, straight) from the line's nearest stop is far: the
+-- player may have forgotten to build one nearby (spec 15.5). The game takes
+-- any depot the line can be reached from, however far. A provisional value,
+-- the same as BHP's.
+pick.DEPOT_FAR = 2000
 -- A decision slower than this (ms) is logged once (spec 11 ms).
 pick.SLOW_MS = 100
 
@@ -480,6 +486,58 @@ function pick.existingLine(ownGroup, R, saved, errors)
 end
 
 ------------------------------------------------------------------------
+-- 8.1 the depot
+------------------------------------------------------------------------
+
+-- The depot's name in the game, else its building's; nil with neither
+-- (R.name gives "?" for a name it cannot read).
+local function depotName(depot, con, R)
+	local function named(e)
+		if type(e) ~= "number" or e < 0 then return nil end
+		local n = call(R, "name", e)
+		return type(n) == "string" and n:find("%S") and n ~= "?" and n or nil
+	end
+	return named(depot) or named(con)
+end
+
+-- The depot a bus for the line would be bought at, and whether it is far
+-- (BHP's build.depotCheck): { depot (R.depotFor's; nil: none), m (straight,
+-- to the line's nearest stop), far, name (when far) }. The game's answer is
+-- judged, not the nearest depot: the two are not always the same. A place
+-- that cannot be read is not far, and unread says what it was: the purchase
+-- goes on. That is also so when a stop was not read and the others are far,
+-- as that stop may be the near one.
+function pick.depotCheck(line, x, y, R)
+	local depot = call(R, "depotFor", line, x, y)
+	if depot == nil then return { far = false } end
+	local dx, dy, con = call(R, "depotCenter", depot)
+	if not (type(dx) == "number" and type(dy) == "number") then
+		return { depot = depot, far = false, unread = "the depot has no place" }
+	end
+	local points, missing = call(R, "lineStopPoints", line)
+	local best = nil
+	for _, p in ipairs(list(points)) do
+		local d = dist(dx, dy, p.x, p.y)
+		if d and (best == nil or d < best) then best = d end
+	end
+	if best == nil then return { depot = depot, far = false, unread = "no stop of the line has a place" } end
+	local out = { depot = depot, m = math.floor(best + 0.5), far = best >= pick.DEPOT_FAR }
+	if out.far and (tonumber(missing) or 0) > 0 then
+		out.far = false
+		out.unread = "a stop of the line has no place"
+	end
+	if out.far then out.name = depotName(depot, con, R) end
+	return out
+end
+
+-- What is kept of a far depot (existingLine.farDepot, lastResult.farDepot):
+-- { depot, m, name }, nil when it is not far.
+function pick.farDepot(check)
+	if not check.far then return nil end
+	return { depot = check.depot, m = check.m, name = check.name }
+end
+
+------------------------------------------------------------------------
 -- 6 the bus chosen at open
 ------------------------------------------------------------------------
 
@@ -613,7 +671,12 @@ function pick.evaluate(industry, R, opts)
 			end
 			ev.homeStop = home
 			stopGroup = ex.stopGroup
-			ex.depot = call(R, "depotFor", ex.line, home and home.x or nil, home and home.y or nil)
+			local check = pick.depotCheck(ex.line, home and home.x or nil, home and home.y or nil, R)
+			ex.depot = check.depot
+			ex.farDepot = pick.farDepot(check)
+			if check.unread then
+				addError(ev.errors, "how far depot " .. tostring(check.depot) .. " is not read: " .. check.unread)
+			end
 		else
 			local home, cands, checked = pick.homeStop(industry, own, R, residents(), ev.errors)
 			ev.homeStop, ev.candidates, ev.checked = home, cands, checked
@@ -627,7 +690,8 @@ function pick.evaluate(industry, R, opts)
 	return ev
 end
 
--- The notes under the dialog's rows (spec 10.1): { {key, color, values} }.
+-- The notes under the dialog's rows (spec 10.1): { {key, color, values,
+-- show = "depot" (the button "車庫を見る" goes under it)} }.
 function pick.notes(ev)
 	local out = {}
 	if type(ev) ~= "table" or not ev.mode then return out end
@@ -648,6 +712,11 @@ function pick.notes(ev)
 	end
 	if ev.mode == "existing" and ev.existingLine and ev.existingLine.depot == nil then
 		out[#out + 1] = { key = "IWB_NODEPOT", color = "yellow" }
+	end
+	local far = ev.mode == "existing" and ev.existingLine and ev.existingLine.farDepot or nil
+	if far then
+		out[#out + 1] = { key = far.name and "IWB_FARDEPOT" or "IWB_FARDEPOT_NONAME", color = "yellow",
+			values = { depot = far.name, km = string.format("%.1f", far.m / 1000) }, show = "depot" }
 	end
 	if ev.busChoice and #list(ev.busChoice.list) == 0 then
 		out[#out + 1] = { key = "IWB_NO_BUS_MODEL", color = "grey" }

@@ -7,11 +7,12 @@
 -- the one before. Pure Lua: the game is reached through deps:
 --   deps.R      the reader (pick.lua's list; game_read.lua in the game)
 --   deps.B      the builder: lineFor(groups) -> line, ok; createLine(name,
---               line, done(entity | nil, err), industry); buyBus(line, model, x, y,
+--               line, done(entity | nil, err), industry); buyBus(line, model, depot,
 --               done(ok, why, info)); replaceBus(vehicle, model,
 --               done(ok, why, info)) (game_build.lua in the game)
 --   deps.store  store.lua (the industry -> line record)
 --   deps.view   the camera and the mark: show(x, y, z) -> view record,
+--               look(x, y) -> { sent, read, error } (the camera alone),
 --               clear() (dialog.lua in the game; optional)
 --   deps.T      the texts (text.T)
 --   deps.isEditor
@@ -50,6 +51,14 @@ local function onSale(s, model)
 		if b.model == model then return b end
 	end
 	return nil
+end
+
+-- The decisions made again for the dialog shown, the chosen bus kept when
+-- still on sale (the count is not touched).
+local function decideAgain(s, deps)
+	local model = s.model
+	pcall(evaluate, s, deps)
+	if not onSale(s, model) then s.model = s.ev.busChoice and s.ev.busChoice.model or nil end
 end
 
 -- Opens the dialog for an industry: the decisions of spec 5 and 6 once,
@@ -152,6 +161,11 @@ local function resultOf(s, r, deps)
 	end
 	local keys = { nodepot = "IWB_WHY_NODEPOT", refused = "IWB_WHY_REFUSED", notime = "IWB_WHY_NOTIME",
 		setline = "IWB_WHY_SETLINE", noterminal = "IWB_WHY_NOTERMINAL", linecreate = "IWB_WHY_LINECREATE" }
+	-- not a failure: the far depot is told first, and "バスを追加" goes on
+	if why == "fardepot" then
+		if r.action == "create" then return { key = "IWB_WHY_FARDEPOT", values = { line = r.lineName or "?" } } end
+		return { key = "IWB_WHY_FARDEPOT_ADD" }
+	end
 	local values = nil
 	if why == "refused" then values = { n = (r.wanted or 0) - (r.bought or 0) } end
 	local key = keys[why] or "IWB_WHY_REFUSED"
@@ -194,12 +208,11 @@ local function finish(pressed, r, deps, onDone)
 	result.color = text.COLOR[result.key] or "plain"
 	s.result = result
 	if not s.closed then
-		local model = s.model
-		pcall(evaluate, s, deps)
-		if not onSale(s, model) then s.model = s.ev.busChoice and s.ev.busChoice.model or nil end
+		decideAgain(s, deps)
 		if M.closesAfter(r) then s.openLine = r.line end
 	end
-	if r.why or (r.refused or 0) > 0 then
+	-- (stopping at a far depot is as it should be: no line in the log)
+	if r.why ~= "fardepot" and (r.why or (r.refused or 0) > 0) then
 		pcall(function()
 			if deps.log then deps.log(r.action .. ":" .. tostring(r.why), "[IWB] " .. r.action .. " for industry "
 				.. tostring(s.industry) .. ": " .. tostring(r.why or "replace refused") .. " " .. tostring(r.error or "")) end
@@ -209,13 +222,30 @@ local function finish(pressed, r, deps, onDone)
 end
 
 -- Buys n buses of the model for the line one after the other; stops at the
--- first that is not bought (spec 7.2, 15.1 the filled point 19).
-local function buyN(s, deps, line, n, x, y, r, done)
+-- first that is not bought (spec 7.2, 15.1 the filled point 19). The depot
+-- is decided once, before the first, and all are bought there. A far one
+-- buys nothing (r.why "fardepot") unless it is agreed: the depot whose note
+-- was on the dialog when its button was pressed (spec 15.5).
+local function buyN(s, deps, line, n, x, y, agreed, r, done)
+	local check = pick.depotCheck(line, x, y, deps.R)
+	if not check.depot then
+		r.why = "nodepot"
+		return done()
+	end
+	if check.far and check.depot ~= agreed then
+		r.why = "fardepot"
+		r.farDepot = pick.farDepot(check)
+		return done()
+	end
+	if check.unread and deps.log then
+		pcall(deps.log, "depotfar:" .. tostring(line) .. ":" .. tostring(check.depot), "how far depot " .. tostring(check.depot)
+			.. " is from line " .. tostring(line) .. " was not read, bought there without a note: " .. check.unread)
+	end
 	local i = 0
 	local function nextBus()
 		i = i + 1
 		if i > n then return done() end
-		deps.B.buyBus(line, s.model, x, y, function(ok, why, info)
+		deps.B.buyBus(line, s.model, check.depot, function(ok, why, info)
 			if info and info.vehicle and info.vehicle >= 0 then r.vehicles[#r.vehicles + 1] = info.vehicle end
 			if ok then
 				r.bought = r.bought + 1
@@ -251,7 +281,8 @@ local function pressCreate(s, deps, onDone)
 		end
 		r.line = line
 		if deps.store then deps.store.save(s.industry, line) end
-		buyN(s, deps, line, s.count, home.x, home.y, r, function() finish(s, r, deps, onDone) end)
+		-- nothing agreed: no note could be shown before the line was there
+		buyN(s, deps, line, s.count, home.x, home.y, nil, r, function() finish(s, r, deps, onDone) end)
 	end, s.industry)
 end
 
@@ -259,7 +290,8 @@ local function pressAdd(s, deps, onDone)
 	local ex = s.ev.existingLine
 	local home = s.ev.homeStop or {}
 	local r = { action = "add", line = ex.line, bought = 0, wanted = s.count, vehicles = {}, model = s.model }
-	buyN(s, deps, ex.line, s.count, home.x, home.y, r, function() finish(s, r, deps, onDone) end)
+	local agreed = ex.farDepot and ex.farDepot.depot or nil
+	buyN(s, deps, ex.line, s.count, home.x, home.y, agreed, r, function() finish(s, r, deps, onDone) end)
 end
 
 -- The confirmation of the replace (spec 7.3): { text, n, model,
@@ -333,6 +365,36 @@ function M.confirmReplace(s, deps, onDone, confirm)
 		end)
 	end
 	nextBus()
+	return { sent = true }
+end
+
+-- "車庫を見る" under the far depot's note (spec 15.5): the camera goes to
+-- the depot, nothing else changes; also while an answer is awaited. A depot
+-- that is gone: the camera stays and the decisions are made again. What was
+-- sent is kept in s.view.depot for the read port. Returns { sent = true }
+-- or { sent = false, why = "closed" | "nobutton" | "gone" | "noplace" |
+-- "camera" }.
+function M.showDepot(s, deps)
+	if not s or s.closed then return { sent = false, why = "closed" } end
+	local far = s.ev.existingLine and s.ev.existingLine.farDepot
+	if not far then return { sent = false, why = "nobutton" } end
+	if not deps.R.isDepot(far.depot) then
+		decideAgain(s, deps)
+		return { sent = false, why = "gone" }
+	end
+	local function failed(why, err)
+		if deps.log then
+			pcall(deps.log, "showdepot:" .. why, "the camera did not go to depot " .. tostring(far.depot) .. ": " .. tostring(err))
+		end
+		return { sent = false, why = why }
+	end
+	local x, y = deps.R.depotCenter(far.depot)
+	if not x then return failed("noplace", "its place is not read") end
+	local ok, v = pcall(deps.view.look, x, y)
+	if not ok then v = { error = tostring(v) } end
+	v.depot = far.depot
+	s.view.depot = v
+	if v.error then return failed("camera", v.error) end
 	return { sent = true }
 end
 

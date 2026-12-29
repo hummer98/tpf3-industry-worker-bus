@@ -159,13 +159,8 @@ function read.isIndustry(entity)
 	return read.comp(entity, "INDUSTRY") ~= nil
 end
 
--- The industry's place: the middle of its BOUNDING_VOLUME, else its
--- construction's transf (spec 5.4; whether an industry has a box is not on
--- record, spec 14).
-function read.industryPos(industry)
-	local x, y = read.center(industry)
-	if x then return x, y end
-	local con = read.constructionOf(industry)
+-- Where a construction's transf puts it, or nil.
+local function transfPos(con)
 	local c = con and read.comp(con, "CONSTRUCTION")
 	if not c then return nil end
 	local ok, px, py = pcall(function()
@@ -174,6 +169,15 @@ function read.industryPos(industry)
 	end)
 	if ok and type(px) == "number" and type(py) == "number" then return px, py end
 	return nil
+end
+
+-- The industry's place: the middle of its BOUNDING_VOLUME, else its
+-- construction's transf (spec 5.4; whether an industry has a box is not on
+-- record, spec 14).
+function read.industryPos(industry)
+	local x, y = read.center(industry)
+	if x then return x, y end
+	return transfPos(read.constructionOf(industry))
 end
 
 -- An entity's PERSON_CAPACITY as { type, capacity }, or nil when it has
@@ -725,6 +729,55 @@ function read.depotFor(line, x, y)
 	end)
 	if ok and type(depot) == "number" and depot >= 0 then return depot end
 	return nil
+end
+
+-- Where a depot stands: the middle of its construction, else its own; and
+-- the construction (BHP's read.depotCenter). nil when neither is read.
+function read.depotCenter(depot)
+	local ok, con = pcall(function()
+		return api.engine.system.streetConnectorSystem.getConstructionEntityForDepot(depot)
+	end)
+	if not ok then con = nil end
+	local x, y = read.center(con)
+	if not x then x, y = read.center(depot) end
+	return x, y, con
+end
+
+-- Whether the entity is a depot now (BHP's read.isDepot: one pulled down
+-- since it was asked for is not; its id may be gone, or another thing's).
+function read.isDepot(depot)
+	return read.exists(depot) and read.comp(depot, "VEHICLE_DEPOT") ~= nil
+end
+
+-- Where a station stands: its first catchment area (BHP's
+-- read.stationPosition). An industry's own station has none [計測,
+-- tf3_kb routing.md], so then its box, then its construction's place:
+-- without it a depot beside the industry would count as far from the line.
+local function stationPos(station)
+	-- (a stop with no station yet: the engine is not asked about nothing)
+	if type(station) ~= "number" then return nil end
+	local st = read.comp(station, "STATION")
+	local ok, p = pcall(function() return st.catchmentAreas[1].position end)
+	local x, y = xy(ok and p or nil)
+	if x then return x, y end
+	x, y = read.center(station)
+	if x then return x, y end
+	return transfPos(read.constructionOfStation(station))
+end
+
+-- Where a line's stops are ({ {x, y} }), as the game has the line now, and
+-- how many of them were not read (BHP's read.lineStopPoints).
+function read.lineStopPoints(line)
+	local out, missing = {}, 0
+	local comp = read.comp(line, "LINE")
+	if not comp then return out, missing end
+	pcall(function()
+		for _, stop in ipairs(toList(comp.stops)) do
+			local x, y = stationPos(read.groupStations(stop.stationGroup)[stop.station + 1])
+			if x then out[#out + 1] = { x = x, y = y } else missing = missing + 1 end
+		end
+	end)
+	return out, missing
 end
 
 return read
