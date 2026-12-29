@@ -380,6 +380,10 @@ function M.showDepot(s, deps)
 	if not far then return { sent = false, why = "nobutton" } end
 	if not deps.R.isDepot(far.depot) then
 		decideAgain(s, deps)
+		-- the result line that spoke of that depot goes with it: beside the
+		-- note made again it would say otherwise (lastResult keeps it)
+		local key = s.result and s.result.key
+		if key == "IWB_WHY_FARDEPOT" or key == "IWB_WHY_FARDEPOT_ADD" then s.result = nil end
 		return { sent = false, why = "gone" }
 	end
 	local function failed(why, err)

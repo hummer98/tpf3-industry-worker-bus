@@ -3980,6 +3980,59 @@ test("test_show_depot_gone_decides_again", function()
 	eq(#d.logs, 2)
 end)
 
+test("test_show_depot_gone_takes_the_far_result_line_away", function()
+	-- after "路線を作る" stopped at the far depot
+	local W, g = farWorld()
+	local d = farDeps(W)
+	local s = session.open(100, d)
+	session.press(s, "create", d)
+	eq(s.result.key, "IWB_WHY_FARDEPOT")
+	-- the depot still there: the line stays
+	eq(session.showDepot(s, d).sent, true)
+	eq(s.result.key, "IWB_WHY_FARDEPOT")
+	W.depots[900], W.depot = nil, nil
+	eq(session.showDepot(s, d).why, "gone")
+	eq(keysOf(s), "IWB_NODEPOT")
+	eq(s.result, nil, "it spoke of the depot that is gone")
+	eq(s.lastResult.why, "fardepot", "the read port keeps what happened")
+	eq(session.lastResult().why, "fardepot")
+	-- after "バスを追加" stopped at one
+	W, g = farWorld()
+	line(W, 50, { g, 120 })
+	store.save(100, 50)
+	W.depots[950] = { x = 9000, y = 0 }
+	d = farDeps(W)
+	s = session.open(100, d)
+	W.depot = 950
+	session.press(s, "add", d)
+	eq(s.result.key, "IWB_WHY_FARDEPOT_ADD")
+	W.depots[950], W.depot = nil, 900
+	eq(session.showDepot(s, d).why, "gone")
+	eq(s.result, nil)
+	eq(keysOf(s), "IWB_FARDEPOT", "the other far depot's note")
+	-- another result stays
+	session.press(s, "add", d)
+	eq(s.result.key, "IWB_DID_ADD_ONE")
+	W.depots[900], W.depot = nil, nil
+	eq(session.showDepot(s, d).why, "gone")
+	eq(s.result.key, "IWB_DID_ADD_ONE")
+end)
+
+test("test_show_depot_gone_while_buying_keeps_the_coming_result", function()
+	local W, g = farWorld()
+	line(W, 50, { g, 120 }, { { models = { 11 }, purchase = 5 } })
+	local B = fakeBuilder(W, nil, true)
+	local d = farDeps(W, B)
+	local s = session.open(100, d)
+	session.press(s, "add", d)
+	W.depots[900], W.depot = nil, nil
+	eq(session.showDepot(s, d).why, "gone")
+	eq(s.busy, true, "the answer is still awaited")
+	B.flush()
+	eq(s.busy, false)
+	eq(s.result.key, "IWB_WHY_NODEPOT")
+end)
+
 test("the depot's button on the camera (dialog.lua): x and y alone, the probe's showdepot", function()
 	local W, g = farWorld()
 	line(W, 50, { g, 120 }, { { models = { 11 }, purchase = 5 } })

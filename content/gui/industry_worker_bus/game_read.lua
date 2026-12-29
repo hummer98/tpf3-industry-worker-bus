@@ -750,7 +750,7 @@ function read.isDepot(depot)
 end
 
 -- Where a station stands: its first catchment area (BHP's
--- read.stationPosition). An industry's own station has none [計測,
+-- read.stationPosition). An industry's own station may have none [計測,
 -- tf3_kb routing.md], so then its box, then its construction's place:
 -- without it a depot beside the industry would count as far from the line.
 local function stationPos(station)
