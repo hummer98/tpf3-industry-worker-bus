@@ -21,5 +21,7 @@ sizes.MARGIN = { 0, sizes.ENTITY_MARGIN + sizes.ENTITY_W + sizes.GAP, 0, 0 }
 -- padding, the label, a gap for the row's spacing)
 sizes.BUS_MIN = 300
 sizes.BUS_MAX = sizes.WIN_MAX - 2 * sizes.PAD - sizes.LABEL - sizes.ROW_GAP
+-- a line of text of its own at most what the widest dialog's padding leaves
+sizes.TEXT_MAX = sizes.WIN_MAX - 2 * sizes.PAD
 
 return sizes

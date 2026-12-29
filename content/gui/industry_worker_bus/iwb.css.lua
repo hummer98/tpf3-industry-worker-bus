@@ -58,6 +58,13 @@ function data()
 	if Z then
 		add("TextView!iwb-label", { minSize = { Z.LABEL, -1 } })
 		add("ComboBox!iwb-bus", { minSize = { Z.BUS_MIN, -1 }, maxSize = { Z.BUS_MAX, -1 } })
+		-- a line of its own, beside its colour's class: textAutoWrap alone
+		-- did not wrap it, a long result ran on in one line and was cut at
+		-- the right edge of the widest dialog. Base's and BHP's wrapping
+		-- texts have a width too. A maxSize, so that a short line does not
+		-- widen the dialog; a class apart, as the texts beside a label and
+		-- in the buttons share the colours' classes
+		add("TextView!iwb-wrap", { maxSize = { Z.TEXT_MAX, -1 } })
 	end
 	-- the notes and results (text.lua CLASS)
 	add("TextView!iwb-warn", { color = WARNING, textAutoWrap = true })

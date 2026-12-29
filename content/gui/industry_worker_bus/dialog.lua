@@ -142,6 +142,11 @@ local function build()
 		return builtin.Component{ meta = { class = class or "iwb-row" },
 			layout = builtin.BoxLayout{ orientation = H, children = children } }
 	end
+	-- a text on a row of its own: any may be long (a name, a sentence), so
+	-- it wraps at the widest dialog (iwb-wrap)
+	local function textLine(s, class)
+		return row({ txt(s, (class or "iwb-text") .. ", iwb-wrap, font-scale-body") })
+	end
 	local function round10(d)
 		if type(d) ~= "number" or d ~= d then return "?" end
 		return string.format("%d", math.floor(d / 10 + 0.5) * 10)
@@ -320,12 +325,12 @@ local function build()
 			local industryLine = s.industryName and s.industryName ~= "" and T("IWB_INDUSTRY", { industry = s.industryName })
 				or nil
 			nodes.industryLine = industryLine
-			if industryLine then add(row({ txt(industryLine) })) end
+			if industryLine then add(textLine(industryLine)) end
 			if ev.mode == "new" or ev.mode == "existing" then
 				local h = ev.homeStop
 				-- 1. the stop
 				if h then
-					add(row({ txt(T("IWB_STOP", { stop = h.name, n = h.residents or 0, d = round10(h.dist) })) }))
+					add(textLine(T("IWB_STOP", { stop = h.name, n = h.residents or 0, d = round10(h.dist) })))
 				end
 				-- 2. the bus
 				local list = ev.busChoice and ev.busChoice.list or {}
@@ -357,15 +362,15 @@ local function build()
 				-- 4. the line
 				local ex = ev.existingLine
 				if ex then
-					add(row({ txt(T("IWB_LINE", { line = ex.name or "?" })) }))
-					for _, m in ipairs(ex.models or {}) do add(row({ txt(T("IWB_LINE_MODEL", { model = m.name, n = m.n })) })) end
-					if ex.oldest then add(row({ txt(T("IWB_LINE_OLDEST", { age = ex.oldest.age })) })) end
+					add(textLine(T("IWB_LINE", { line = ex.name or "?" })))
+					for _, m in ipairs(ex.models or {}) do add(textLine(T("IWB_LINE_MODEL", { model = m.name, n = m.n }))) end
+					if ex.oldest then add(textLine(T("IWB_LINE_OLDEST", { age = ex.oldest.age }))) end
 				end
 			end
 			-- 5. the notes (the grey "no bus on sale" stands on the bus row)
 			for _, n in ipairs(notes) do
 				if n.key ~= "IWB_NO_BUS_MODEL" or not (ev.mode == "new" or ev.mode == "existing") then
-					add(row({ txt(T(n.key, n.values), text.classOf(n.key) .. ", font-scale-body") }))
+					add(textLine(T(n.key, n.values), text.classOf(n.key)))
 					-- (never disabled: looking is harmless while an answer is awaited)
 					if n.show == "depot" then
 						add(row({ builtin.Button{ meta = { class = "secondary" }, content = txt(T("IWB_FARDEPOT_SHOW")),
@@ -387,11 +392,11 @@ local function build()
 				add(row(bs))
 			end
 			-- 7. the result
-			if s.result then add(row({ txt(T(s.result.key, s.result.values), text.classOf(s.result.key) .. ", font-scale-body") })) end
+			if s.result then add(textLine(T(s.result.key, s.result.values), text.classOf(s.result.key))) end
 			return builtin.BoxLayout{ orientation = V, children = children }
 		end)
 		if not ok then
-			return builtin.BoxLayout{ orientation = V, children = { txt(T("IWB_UI_ERROR", { why = guard.shortError(out) }), "iwb-warn") } }
+			return builtin.BoxLayout{ orientation = V, children = { txt(T("IWB_UI_ERROR", { why = guard.shortError(out) }), "iwb-warn, iwb-wrap") } }
 		end
 		return out
 	end)

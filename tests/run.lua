@@ -1775,8 +1775,9 @@ test("dialog.lua: the note and result rows keep font-scale-body", function()
 	local f = assert(io.open(root .. "/content/gui/industry_worker_bus/dialog.lua"))
 	local src = f:read("*a")
 	f:close()
-	truthy(src:find('txt(T(n.key, n.values), text.classOf(n.key) .. ", font-scale-body")', 1, true), "note rows")
-	truthy(src:find('txt(T(s.result.key, s.result.values), text.classOf(s.result.key) .. ", font-scale-body")', 1, true), "result row")
+	truthy(src:find('textLine(T(n.key, n.values), text.classOf(n.key))', 1, true), "note rows")
+	truthy(src:find('textLine(T(s.result.key, s.result.values), text.classOf(s.result.key))', 1, true), "result row")
+	truthy(src:find('", iwb-wrap, font-scale-body"', 1, true), "the lines' class")
 end)
 
 test("the age read as nil and why puts the why in errors", function()
@@ -3001,6 +3002,28 @@ test("the dialog is 440 to 600 wide, the ComboBox at most what 600 has beside th
 	truthy(bus.maxSize[1] >= bus.minSize[1])
 end)
 
+test("a line's widest is the content of the widest dialog, from sizes.lua (iwb.css.lua)", function()
+	local rules = cssRules()
+	local sizes = require(P .. "sizes.lua")
+	local wrap = rules["TextView!iwb-wrap"]
+	truthy(wrap and wrap.maxSize, "a widest size (a long result ran past the dialog on one line)")
+	local pad = rules["Window!iwb-window Window::Content"].padding
+	local row = rules["R::Component!iwb-row"].margin
+	local inner = rules["Window!iwb-window"].maxSize[1] - pad[2] - pad[4] - row[2] - row[4]
+	eq(wrap.maxSize[1], inner)
+	eq(wrap.maxSize[1], sizes.TEXT_MAX)
+	eq(wrap.maxSize[2], -1, "as high as its lines")
+	eq(wrap.minSize, nil, "a short line does not widen the dialog")
+	eq(wrap.size, nil)
+	-- the classes also on the parts beside a label, the items and the
+	-- buttons: they wrap, and none has a widest size
+	for _, c in ipairs({ "iwb-text", "iwb-warn", "iwb-grey", "iwb-plain" }) do
+		eq(rules["TextView!" .. c].textAutoWrap, true, c)
+		eq(rules["TextView!" .. c].maxSize, nil, c)
+	end
+	eq(rules["TextView!iwb-label"].maxSize, nil)
+end)
+
 test("the title is the mod's name only; the industry is the body's first line (ja and en)", function()
 	local f = assert(io.open(root .. "/strings.json"))
 	local js = f:read("*a")
@@ -3608,6 +3631,7 @@ test("iwb.css.lua: sizes.lua not read: the sizes' rules left out, the rest still
 	truthy(ok, "no error out of data(): " .. tostring(rules))
 	eq(rules["Window!iwb-window"], nil)
 	eq(rules["ComboBox!iwb-bus"], nil)
+	eq(rules["TextView!iwb-wrap"], nil)
 	truthy(rules["TextView!iwb-warn"], "the colours still made")
 	truthy(printed and printed:find("sizes.lua not read", 1, true), "said in the log")
 end)
@@ -4146,6 +4170,88 @@ test("game_read: where the depot and a line's stops are", function()
 	end)
 	_G.api = nil
 	package.loaded[P .. "game_read.lua"] = nil
+	if not ok then error(err, 0) end
+end)
+
+test("every line of the dialog has the widest size; labels, items and buttons have not (dialog.lua)", function()
+	-- every TextView drawn, by whether it is a line of its own (the only
+	-- part of a row, or straight under the body)
+	local function texts(body)
+		local lines, parts = {}, {}
+		local function part(n)
+			if type(n) ~= "table" then return end
+			if n._w == "TextView" then parts[#parts + 1] = n return end
+			for _, k in ipairs({ "children", "layout", "content", "items", "buttons" }) do
+				local c = n[k]
+				if type(c) == "table" then
+					if c._w then part(c) else for _, x in ipairs(c) do part(x) end end
+				end
+			end
+		end
+		for _, row in ipairs(body.children) do
+			local cs = row._w == "TextView" and { row } or row.layout.children
+			if #cs == 1 and cs[1]._w == "TextView" then lines[#lines + 1] = cs[1] else for _, c in ipairs(cs) do part(c) end end
+		end
+		return lines, parts
+	end
+	local function classes(n)
+		local out = {}
+		for c in n.meta.class:gmatch("[^,%s]+") do out[c] = true end
+		return out
+	end
+	local W, g = farWorld()
+	line(W, 50, { g, 120 }, { { entity = 77, models = { 11 }, purchase = 5 } })
+	W.ages[77] = { age = "3 years", purchaseTime = 5 }
+	local F = dialogWith(W)
+	local ok, err = pcall(function()
+		_G.api.engine.util.getEntityName = function(e) return e == 100 and "Whitchurch Cement Plant" or nil end
+		F.module.open(F.gameCtx, 100)
+		local s = session.current()
+		local function check(what)
+			local lines, parts = texts(F.render())
+			local seen = {}
+			for _, n in ipairs(lines) do
+				local c = classes(n)
+				eq(c["iwb-wrap"], true, what .. ": " .. n.text)
+				eq(c["font-scale-body"], true, what .. ": " .. n.text)
+				seen[n.text] = c
+			end
+			for _, n in ipairs(parts) do eq(classes(n)["iwb-wrap"], nil, what .. ": " .. n.text) end
+			return seen, #parts
+		end
+		local seen, parts = check("a line's dialog")
+		for _, k in ipairs({ "IWB_INDUSTRY", "IWB_STOP", "IWB_LINE", "IWB_LINE_MODEL", "IWB_LINE_OLDEST", "IWB_FARDEPOT" }) do
+			truthy(seen[k], k .. " is a line")
+			if k ~= "IWB_FARDEPOT" then eq(seen[k]["iwb-text"], true, k) end
+		end
+		-- 2 labels, 2 buses, 4 counts, the depot's button, the 2 buttons
+		eq(parts, 11, "the parts were looked at")
+		-- each text of the notes and the results, as either
+		local n = 0
+		for key, color in pairs(text.COLOR) do
+			n = n + 1
+			s.notes = { { key = key } }
+			s.result = nil
+			local note = check("note")
+			-- (this one stands beside the label while a bus can be chosen)
+			if key ~= "IWB_NO_BUS_MODEL" then eq(note[key][text.CLASS[color]], true, key) end
+			s.notes = {}
+			s.result = { key = key }
+			eq(check("result")[key][text.CLASS[color]], true, key)
+		end
+		truthy(n > 20)
+		-- no bus on sale: grey beside the label as before; a line of its own
+		-- when there is no stop
+		s.notes, s.result, s.ev.busChoice = { { key = "IWB_NO_BUS_MODEL" } }, nil, { list = {} }
+		eq(check("no bus")["IWB_NO_BUS_MODEL"], nil)
+		s.ev.mode = "nostop"
+		eq(check("no bus, no stop")["IWB_NO_BUS_MODEL"]["iwb-grey"], true)
+		-- the dialog's own error can be long too
+		s.notes = 5
+		local body = F.render()
+		truthy(classes(body.children[1])["iwb-wrap"], "the error's line")
+	end)
+	F.done()
 	if not ok then error(err, 0) end
 end)
 
