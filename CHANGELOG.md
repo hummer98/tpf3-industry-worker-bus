@@ -7,6 +7,8 @@ All notable changes to Auto Commuter Bus Line to Industry are recorded here. The
 
 ## [Unreleased]
 
+## [1.3.0] - 2027-01-01
+
 ### Changed
 - The dialog now picks the town first: the one with the bus stop that has the
   shortest way to the industry by road. Before, the number of residents and
