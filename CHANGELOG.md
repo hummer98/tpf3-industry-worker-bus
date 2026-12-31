@@ -7,6 +7,8 @@ All notable changes to Auto Commuter Bus Line to Industry are recorded here. The
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-31
+
 ### Added
 - A yellow note when the road depot the buses would come from is 2 km or more
   from the line's nearest stop, with the depot's name and the distance, in
