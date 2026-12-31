@@ -27,7 +27,7 @@ local current = nil
 local serial = 0
 -- the result of the last press that finished, kept apart from the dialog:
 -- a "路線を作る" that went well closes the dialog (M.closesAfter), and the
--- read port still has to show it (spec 7.4, 11 lastResult; D-20261130-15)
+-- read port still has to show it (spec 7.4, 11 lastResult)
 local last = nil
 -- the industries whose press waits for the game's answers: { [industry] =
 -- the session that pressed }. A dialog closed and opened again for the
@@ -174,7 +174,7 @@ local function resultOf(s, r, deps)
 end
 
 -- Whether a finished press closes the dialog and opens the line's window
--- (spec 7.1 5, the user's 「1. A」 of 2026-12-08): "路線を作る" that made the
+-- (spec 7.1 5): "路線を作る" that made the
 -- line and bought every bus asked for. A failure, or fewer buses than
 -- asked, keeps the dialog with its result line (the player reads why).
 function M.closesAfter(r)

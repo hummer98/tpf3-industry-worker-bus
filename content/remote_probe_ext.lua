@@ -1,11 +1,11 @@
 -- Industry Worker Bus: commands for the remote probe (hummer_remote_probe),
--- the read port of spec 11 (D-20261130-15). Only the remote probe requires
+-- the read port of spec 11. Only the remote probe requires
 -- this file (as hummer_industry_worker_bus::/remote_probe_ext.lua); without
 -- it nothing here runs, and loading it makes no globals and does nothing.
 --
---   tf3ctl.py --owner bhp mod hummer_industry_worker_bus state '{"industry": 15769}' --read-only
---   tf3ctl.py --owner bhp mod hummer_industry_worker_bus state '{"group": 15782}' --read-only
---   tf3ctl.py --owner bhp mod hummer_industry_worker_bus open '{"industry": 15769}'
+--   tf3ctl.py --owner <name> mod hummer_industry_worker_bus state '{"industry": 15769}' --read-only
+--   tf3ctl.py --owner <name> mod hummer_industry_worker_bus state '{"group": 15782}' --read-only
+--   tf3ctl.py --owner <name> mod hummer_industry_worker_bus open '{"industry": 15769}'
 --
 -- The commands and their fields: docs/e2e.md.
 --

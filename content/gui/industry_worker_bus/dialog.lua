@@ -168,7 +168,7 @@ local function build()
 
 	-- The end of a press (session's onDone): a "路線を作る" that went well
 	-- (session.closesAfter, s.openLine) closes the dialog and then opens the
-	-- new line's window (spec 7.1 5, the user's 「1. A」 2026-12-08); else the
+	-- new line's window (spec 7.1 5); else the
 	-- dialog is drawn again with its result.
 	local function afterPress(s)
 		if s and s.openLine and s == session.current() then

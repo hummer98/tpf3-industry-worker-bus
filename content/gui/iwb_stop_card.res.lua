@@ -5,8 +5,8 @@
 -- StationGroupEowExtensionPoint (station_group_eow.d.tl 7): base puts no part
 -- of its own there; the plugins stand after the notifications, before the
 -- waiting halls and the terminals (station_group.tl 1553-1578) [ソース].
--- The user asked for the stop tab (2026-12-08, 「メニューの位置ですが、産業の
--- 停留所タブ側に出せますか？」「2. A」); the section left the industry tab.
+-- The section stands in the stop tab since 2026-12-08; it left the industry
+-- tab then.
 --
 -- The same content is a town stop's station window too: the plugin shows
 -- itself only for an industry's own stop (pick.stopButton, in a join).

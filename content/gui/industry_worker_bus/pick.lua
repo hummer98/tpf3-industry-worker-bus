@@ -401,7 +401,7 @@ local function busesOf(line, R)
 end
 pick.busesOf = busesOf
 
--- The workers' bus line of an industry (spec 4.4, the user's "A"): of the
+-- The workers' bus line of an industry (spec 4.4): of the
 -- player's lines that stop at the industry's stop, those (a) with one bus
 -- or more, or (b) the one kept in the save (saved: store.lineOf's, also
 -- with no bus). Trucks' lines and lines drawn by hand with no vehicles are
