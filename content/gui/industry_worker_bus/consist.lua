@@ -1,7 +1,7 @@
 -- Industry Worker Bus: the vehicle helpers taken from Bus & Tram Hub
 -- Planner's consist.lua (bus_hub_planner/consist.lua: newer, buyParts),
--- cut to one model per vehicle (spec 6.1: one bus = one model, no
--- consists of several models). Pure Lua.
+-- cut to one model per vehicle (one bus = one model, no consists of several
+-- models). Pure Lua.
 local consist = {}
 
 local function num(v)
@@ -24,7 +24,7 @@ end
 
 -- The one model of a vehicle record ({ models = {...} }): the model when
 -- every part is that model, else nil (a vehicle of several models is not
--- one the dialog can offer again; spec 6.2).
+-- one the dialog can offer again).
 function consist.singleModel(v)
 	local models = type(v) == "table" and v.models or nil
 	if type(models) ~= "table" or #models == 0 then return nil end

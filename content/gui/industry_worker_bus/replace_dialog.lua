@@ -1,6 +1,6 @@
--- Industry Worker Bus: the confirmation of "置き換える" (IWB spec 7.3),
--- copied from Bus & Tram Hub Planner's replace_dialog.lua (BHP spec 3.7). Base's dialog
--- window (gui/menu/dialog_react_util.tl DialogWindow, as the pause menu's
+-- Industry Worker Bus: the confirmation of "置き換える", copied from Bus & Tram Hub
+-- Planner's replace_dialog.lua. Base's dialog window
+-- (gui/menu/dialog_react_util.tl DialogWindow, as the pause menu's
 -- "Quit Game" asks, pause_menu.tl 22-52) [ソース], opened under its own
 -- key with the window container's addWindow / removeWindow (base's entity
 -- windows, view_manager.tl 336, 401 [ソース]), so closing it leaves other
@@ -51,7 +51,7 @@ end
 -- the question it asked and onOk must not need what onCancel clears.
 -- true when the window went up; false and why when not (no window api,
 -- base's dialog not found, the call failed): the caller says so and
--- replaces nothing (the spec: no other form is made).
+-- replaces nothing (no other form of the question is made).
 function M.open(windows, d, onOk, onCancel)
 	if type(d) ~= "table" then return false, "no dialog" end
 	local r = recipe()

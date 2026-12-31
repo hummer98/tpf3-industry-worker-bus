@@ -1,17 +1,17 @@
--- Industry Worker Bus: the dialog (spec 4) and the camera and the mark
--- (spec 9), in react's Lua state. What it shows and what its buttons do
--- are session.lua's; this file draws them and talks to the game where
--- only the window can (the window container, the camera, the mark).
+-- Industry Worker Bus: the dialog and the camera and the mark, in react's Lua
+-- state. What it shows and what its buttons do are session.lua's; this file
+-- draws them and talks to the game where only the window can (the window
+-- container, the camera, the mark).
 --
 -- A MOD window (builtin.Window, closed by its title's × only), not base's
 -- DialogWindow: that one's text is one TextView, with no place for the
--- ComboBox and the Segmented Control (spec 4.1, 15.1 the filled point 3).
+-- ComboBox and the Segmented Control.
 -- One at a time (addSingletonWindow; a new open replaces it).
 --
 -- Threads: recipe bodies may run on worker threads, where a game call
--- crashed TF3 (remote probe KNOWN_BEHAVIOR.md), so the bodies only read
--- session's tables. The game is read and changed in clicks, in value
--- changes and in joins (the main thread): open() decides there.
+-- crashed TF3, so the bodies only read session's tables. The game is read and
+-- changed in clicks, in value changes and in joins (the main thread): open()
+-- decides there.
 local P = "hummer_industry_worker_bus::/gui/industry_worker_bus/"
 
 local function build()
@@ -36,17 +36,17 @@ local function build()
 	--   circle (bus_hub_planner/ui.lua hoverZone). Not yet seen in the game:
 	--   BHP calls it, but no record shows the circle on the map.
 	-- "points": api.util.debug.draw's points, a dot and a ring (mark.lua).
-	--   Seen in the game (E-20261208-iwb-first), one point being too small at
-	--   the camera distance the dialog keeps (E-20261208-iwb-second).
+	--   Seen in the game [計測], one point being too small at the camera
+	--   distance the dialog keeps.
 	-- "points" stays so that one constant takes the mark back if the e2e
 	-- finds no circle.
 	-- (a table, so the unit tests can draw both ways)
 	local MARK = { how = "zone" }
 	-- the zone's own key: BHP's is "hummer_bhp_hover"
 	local MARK_KEY = "hummer_iwb_mark"
-	-- the points' layer mask (1, 2 and 4 looked the same, tf3_kb gui.md)
+	-- the points' layer mask (1, 2 and 4 looked the same)
 	local MARK_LAYER = 1
-	-- base's Info #2d68c4, near (spec 9); the zone see-through as BHP's
+	-- base's Info #2d68c4, near; the zone see-through as BHP's
 	local MARK_COLOR = { 0.18, 0.41, 0.77, 0.4 }
 	-- the zone's radius: this share of the camera's distance, clamped (m), so
 	-- the circle has about the same size on the screen at any zoom (1800 ->
@@ -57,8 +57,8 @@ local function build()
 		return math.max(MARK_MIN, math.min(MARK_MAX, d * MARK_SHARE))
 	end
 
-	-- the camera and the mark (spec 9). Main thread (open and close run in
-	-- a click or a join), as the camera's calls, so not queued again.
+	-- the camera and the mark. Main thread (open and close run in a click or a
+	-- join), as the camera's calls, so not queued again.
 	local view = {}
 	-- the camera to x, y: { sent, read, error }, and its distance
 	local function moveCamera(x, y)
@@ -68,7 +68,6 @@ local function build()
 			local cd = cam.getCameraData()
 			distance = cd.z
 			-- x and y only: the distance, the angle and the pitch as they are
-			-- (spec 15.1 the filled point 24)
 			cam.setCameraData(api.type.Vec5f.new(x, y, cd.z, cd.w, cd.q))
 			out.sent = { x = x, y = y }
 			local back = cam.getCameraData()
@@ -160,7 +159,7 @@ local function build()
 	-- line_vehicle_mgmt/manager_window.tl 2270-2281 [ソース]). stack: the
 	-- other windows (the industry window) stay. Whether the event works when
 	-- sent from a command's answer (finish runs in the callback) is not on
-	-- record [推測]: the e2e looks (spec 7.1 5). { sent, why }.
+	-- record [推測]: the e2e looks. { sent, why }.
 	local function openLineWindow(line)
 		local ok, err = pcall(react.fireEvent, nil, "selectEntity", { entity = line, stack = true })
 		return { sent = ok, line = line, why = not ok and tostring(err) or nil }
@@ -168,8 +167,7 @@ local function build()
 
 	-- The end of a press (session's onDone): a "路線を作る" that went well
 	-- (session.closesAfter, s.openLine) closes the dialog and then opens the
-	-- new line's window (spec 7.1 5); else the
-	-- dialog is drawn again with its result.
+	-- new line's window; else the dialog is drawn again with its result.
 	local function afterPress(s)
 		if s and s.openLine and s == session.current() then
 			local line = s.openLine
@@ -188,8 +186,8 @@ local function build()
 		changed()
 	end
 
-	-- "置き換える": base's confirmation dialog first (spec 7.3). After
-	-- (when called by the remote probe's press): "置き換える" pressed too.
+	-- "置き換える": base's confirmation dialog first. After (when called by the
+	-- remote probe's press): "置き換える" pressed too.
 	local function askReplace(s, alsoConfirm)
 		local r = session.press(s, "replace", deps, afterPress)
 		if not r.asked then return r end
@@ -232,9 +230,9 @@ local function build()
 		return r
 	end
 
-	-- The read port's layout (spec 11, docs/e2e.md): the window's, the
-	-- content's and the ComboBox's node refs, set as they are drawn, and
-	-- what was last measured (written to the report only when it changes).
+	-- The read port's layout (docs/e2e.md): the window's, the content's and
+	-- the ComboBox's node refs, set as they are drawn, and what was last
+	-- measured (written to the report only when it changes).
 	local nodes = {}
 	local measured = nil
 	local WINDOW_SIZE_ID = WINDOW_ID
@@ -242,7 +240,7 @@ local function build()
 	-- a node ref's rectangle as the game gives it (getPosition(0, 0) and
 	-- (1, 1)), nil when it cannot be read. An expired ref is not read (as
 	-- BHP's nodeRect; an expired state's old() logged a traceback even in
-	-- pcall, IWB-D)
+	-- pcall)
 	local function rectOf(refWrap)
 		if not refWrap then return nil end
 		local expired = false
@@ -271,8 +269,8 @@ local function build()
 			local v = api.gui.camera.getSize()
 			raw.viewport = { w = v.x, h = v.y }
 		end)
-		-- as the game gives it, for the kb only (its unit on this window is
-		-- not known, IWB-2; layout.lua judges nothing on it)
+		-- as the game gives it, for the record only (its unit on this window is
+		-- not known; layout.lua judges nothing on it)
 		pcall(function()
 			local v = api.gui.byId.getSize(WINDOW_SIZE_ID)
 			raw.windowSizeRaw = { x = v.x, y = v.y }
@@ -287,7 +285,7 @@ local function build()
 		local rev = react.useState(0)
 		-- the ComboBox's node ref for the read port's layout: a hook, so made
 		-- on every draw in the same place; put on the one ComboBox only (one
-		-- ref on two widgets reloaded the UI, tf3_kb gui.md)
+		-- ref on two widgets reloaded the UI [計測])
 		local busRef = nil
 		if react.useRef and react.ref then
 			local okR, r = pcall(react.useRef, nil)
@@ -298,13 +296,13 @@ local function build()
 		-- read port's layout: base reads a content recipe's useSelfRef the
 		-- same way (entity windows' content_card.useShowCalloutOnRight,
 		-- construction.tl 3976). In a plain recipe, not the wrapper: there
-		-- useSelfRef gave 0 (IWB-2)
+		-- useSelfRef gave 0 [計測]
 		if react.useSelfRef then
 			local okS, r = pcall(react.useSelfRef)
 			nodes.content = okS and r or nil
 		end
 		-- a closed body's state is expired, and its old() then writes a stack
-		-- traceback to the log even inside pcall (IWB-D, E-20261208-iwb-second):
+		-- traceback to the log even inside pcall [計測]:
 		-- close() and open() drop this redraw, and an expired one does nothing
 		-- (base checks hasExpired before old() the same way, construction.tl 4623)
 		redraw = function()
@@ -321,7 +319,7 @@ local function build()
 			local function add(x) children[#children + 1] = x end
 			local notes = s.notes or {}
 			-- 0. the industry: its name is not in the title (a long one was
-			-- cut there, the user's test play 2026-12-09), so on the first line
+			-- cut there), so on the first line
 			local industryLine = s.industryName and s.industryName ~= "" and T("IWB_INDUSTRY", { industry = s.industryName })
 				or nil
 			nodes.industryLine = industryLine
@@ -330,7 +328,8 @@ local function build()
 				local h = ev.homeStop
 				-- 1. the stop
 				if h then
-					add(textLine(T("IWB_STOP", { stop = h.name, n = h.residents or 0, d = round10(h.dist) })))
+					-- (the straight distance when the road's length was not read)
+					add(textLine(T("IWB_STOP", { stop = h.name, n = h.residents or 0, d = round10(h.road or h.dist) })))
 				end
 				-- 2. the bus
 				local list = ev.busChoice and ev.busChoice.list or {}
@@ -381,7 +380,7 @@ local function build()
 			-- 6. the buttons
 			if ev.mode == "new" or ev.mode == "existing" then
 				local tips = { nobus = T("IWB_NO_BUS_MODEL"), nothing = T("IWB_TIP_NOTHING") }
-				-- the shown buttons in order, from session (IWB-C: not a table
+				-- the shown buttons in order, from session (not a table
 				-- literal with nils in it, where ipairs stopped at the first)
 				local bs = {}
 				for _, d in ipairs(session.buttonRow(s)) do
@@ -404,8 +403,8 @@ local function build()
 	local Window = nil
 
 	-- Closes the dialog (its ×, the probe's close, a "路線を作る" that went
-	-- well): the replace question and the mark go with it (spec 9). Main
-	-- thread (a click, a join, or a command's answer).
+	-- well): the replace question and the mark go with it. Main thread (a
+	-- click, a join, or a command's answer).
 	close = function()
 		local windows = opened and windowsOf(opened.gameCtx)
 		if windows then
@@ -427,8 +426,8 @@ local function build()
 		-- the window's own node for the read port's layout: a ref put on the
 		-- builtin.Window itself, as on the ComboBox (react.lua makes the node
 		-- ref of the widget it is handed to, 303-339). The wrapper's
-		-- useSelfRef read (0, 0) for every corner (IWB-2 [計測]). A hook, so
-		-- made on every draw; guarded: no read is worth the window
+		-- useSelfRef read (0, 0) for every corner [計測]. A hook, so made on
+		-- every draw; guarded: no read is worth the window
 		local winRef = nil
 		if react.useRef and react.ref then
 			local okR, r = pcall(react.useRef, nil)
@@ -438,7 +437,7 @@ local function build()
 		local onClose = guard.wrap("close IwbDialog", close)
 		-- the title without the industry's name (on the body's first line):
 		-- with it a long name was cut at 440, and a window grown to 600
-		-- would still cut a long English one (spec 4.1)
+		-- would still cut a long English one
 		local title = T("IWB_TITLE")
 		nodes.title = title
 		local params = { meta = { class = "iwb-window" }, id = WINDOW_ID,
@@ -453,7 +452,8 @@ local function build()
 	local function open(gameCtx, industry)
 		local windows = windowsOf(gameCtx)
 		if not windows then error("no window container") end
-		-- the old body's redraw goes before its window does (IWB-D); the new
+		-- the old body's redraw goes before its window does (its state is
+		-- expired after that, and drawing on it logs a traceback); the new
 		-- body sets its own when it is drawn
 		redraw = function() end
 		-- the old window's nodes go with it (the new body and window set

@@ -1,10 +1,10 @@
--- Industry Worker Bus: the dialog side of the remote probe's commands (spec
--- 11), in react's Lua state. While a stop tab shows the section or
--- the dialog is open, hosts poll the requests (proto.REQ_KEY) every POLL
--- seconds on the main thread (react.enqueueJoin) and run each through the
--- controller dialog.lua hands over (the functions the buttons call); the
--- reports and what the dialog shows go to proto.REP_KEY (write()), as
--- Bus & Tram Hub Planner's e2e_bridge.lua does, cut to this mod.
+-- Industry Worker Bus: the dialog side of the remote probe's commands, in
+-- react's Lua state. While a stop tab shows the section or the dialog is open,
+-- hosts poll the requests (proto.REQ_KEY) every POLL seconds on the main
+-- thread (react.enqueueJoin) and run each through the controller dialog.lua
+-- hands over (the functions the buttons call); the reports and what the dialog
+-- shows go to proto.REP_KEY (write()), as Bus & Tram Hub Planner's
+-- e2e_bridge.lua does, cut to this mod.
 --
 -- What the dialog shows is written when it changes (open, choose, press,
 -- an answer, close), not every frame, so a game played without the probe

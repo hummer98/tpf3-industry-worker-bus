@@ -1,14 +1,13 @@
--- Industry Worker Bus: where the mark's points go (spec 9). Pure Lua.
+-- Industry Worker Bus: where the mark's points go. Pure Lua.
 --
 -- api.util.debug.draw has only point(pos, color, layers) and clear(layers)
 -- (api/tealdef/api/util.d.tl 337-349): no size, no line, no circle. One
 -- point was seen at camera distance 300-400 but is a few pixels at the
--- distance the dialog keeps (1800 in E-20261208-iwb-second; the dialog
--- does not change the distance, spec 15.1 the filled point 24), so the
--- mark is many points: a dot on the stop and a ring of points around it,
--- the ring's radius following the camera's distance so it has about the
--- same size on the screen at any zoom. A ring, not a filled disc: the
--- stop itself stays visible inside it.
+-- distance the dialog keeps (1800 when measured; the dialog does not change
+-- the distance), so the mark is many points: a dot on the stop and a ring of
+-- points around it, the ring's radius following the camera's distance so it
+-- has about the same size on the screen at any zoom. A ring, not a filled
+-- disc: the stop itself stays visible inside it.
 --
 -- Kept as the second way: dialog.lua draws a zone circle first (MARK.how
 -- "zone") and comes back to these points with MARK.how = "points" if the

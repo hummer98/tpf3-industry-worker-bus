@@ -1,9 +1,8 @@
--- Industry Worker Bus: what the save keeps (spec 12): each industry's line
--- that this mod made, { [industry] = line }, in the GUI save data under
--- KEY (the game keeps it per mod and it stayed after a save and a load
--- [計測, tf3_kb gui.md 8-9]). The keys are written as strings (the GUI
--- save data keeps tables of strings, numbers and booleans; a string key
--- does not depend on how the engine hands back number keys [推測]).
+-- Industry Worker Bus: what the save keeps: each industry's line that this mod
+-- made, { [industry] = line }, in the GUI save data under KEY (the game keeps
+-- it per mod and it stayed after a save and a load [計測]). The keys are written
+-- as strings (the GUI save data keeps tables of strings, numbers and booleans;
+-- a string key does not depend on how the engine hands back number keys [推測]).
 -- Nothing else is kept: not the count, not the bus, not the candidates.
 --
 -- Pure Lua: the save data goes through store.env (the unit tests replace
@@ -40,7 +39,7 @@ end
 
 -- The line kept for an industry, when it is a line now (isLine(e): the
 -- entity has a LINE component; an id can be taken by another entity after
--- the line went, BHP-19 [計測]). nil otherwise.
+-- the line went [計測]). nil otherwise.
 function store.lineOf(industry, isLine)
 	local line = store.all()[industry]
 	if line == nil then return nil end
@@ -48,7 +47,7 @@ function store.lineOf(industry, isLine)
 	return line
 end
 
--- Keeps industry -> line (right after the line is made, spec 7.1 3).
+-- Keeps industry -> line (right after the line is made).
 -- Returns whether it was written.
 function store.save(industry, line)
 	if type(industry) ~= "number" or type(line) ~= "number" then return false end

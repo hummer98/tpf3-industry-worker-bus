@@ -35,13 +35,13 @@ function text.countKey(key, n)
 	return key
 end
 
--- The colours of the notes and results (spec 10): yellow = Warning #daa520,
--- a warning the player can act on; grey = NeutralLight #b3b3b3, a state the
--- player cannot change. The CSS classes (iwb.css.lua) by colour.
+-- The colours of the notes and results: yellow = Warning #daa520, a warning
+-- the player can act on; grey = NeutralLight #b3b3b3, a state the player
+-- cannot change. The CSS classes (iwb.css.lua) by colour.
 text.CLASS = { yellow = "iwb-warn", grey = "iwb-grey", plain = "iwb-plain" }
 
--- Each message key's colour (spec 10.1, 10.2). Kept in one table so the
--- dialog and the tests read the same.
+-- Each message key's colour. Kept in one table so the dialog and the tests
+-- read the same.
 text.COLOR = {
 	IWB_NO_HOMESTOP = "yellow",
 	IWB_NO_ROAD = "yellow",

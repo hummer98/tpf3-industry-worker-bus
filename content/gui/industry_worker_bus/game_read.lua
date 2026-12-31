@@ -53,7 +53,11 @@ local function xy(v)
 end
 read.xy = xy
 
--- A list the engine hands back as a table or a vector (# and [i]).
+-- A list the engine hands back as a table or a vector (# and [i]). What is in
+-- it is not copied: entities and other numbers may be kept, but a part of a
+-- component (a terminal, a stop, a node id) shows other values, with no error,
+-- once many more reads were made [計測], also with its component kept. So read
+-- what is needed out of it before the next read.
 local function toList(v)
 	if type(v) == "table" then return v end
 	local out = {}
@@ -120,7 +124,7 @@ end
 
 -- The stations of a construction (CONSTRUCTION.stations, engine.d.tl 324)
 -- [ソース]. Whether an industry's construction lists its own stop's
--- station there is not on record (spec 14, the first read).
+-- station there is not on record.
 function read.constructionStations(con)
 	local c = read.comp(con, "CONSTRUCTION")
 	if not c then return {} end
@@ -172,8 +176,7 @@ local function transfPos(con)
 end
 
 -- The industry's place: the middle of its BOUNDING_VOLUME, else its
--- construction's transf (spec 5.4; whether an industry has a box is not on
--- record, spec 14).
+-- construction's transf (whether an industry has a box is not on record).
 function read.industryPos(industry)
 	local x, y = read.center(industry)
 	if x then return x, y end
@@ -192,7 +195,7 @@ function read.personCapacity(entity)
 end
 
 -- LandUseType.RESIDENTIAL from the enum, or nil (then nothing counts as a
--- home: spec 5.3, no number fallback).
+-- home, no number fallback).
 function read.residentialType()
 	return enum("LandUseType.RESIDENTIAL")
 end
@@ -239,23 +242,27 @@ function read.groupStations(group)
 end
 
 -- The transport modes of a terminal as a set of numbers (BHP's
--- game_build terminalModes).
-local function terminalModes(t, group, station, terminal)
-	local out, any = {}, false
+-- game_build terminalModes): the ones it has itself (t), then with the
+-- game's for it added.
+local function ownModes(t)
+	local out = {}
 	pcall(function()
 		for k, on in pairs(t.transportModes) do
 			local n = tonumber(tostring(k))
-			if n and (on == true or on == 1) then out[n], any = true, true end
+			if n and (on == true or on == 1) then out[n] = true end
 		end
 	end)
+	return out
+end
+local function terminalModes(out, group, station, terminal)
 	pcall(function()
 		local r = api.engine.system.stationGroupSystem.getCarriers(group, station, terminal)
 		for _, m in ipairs(toList(r[2])) do
 			local n = tonumber(tostring(m))
-			if n then out[n], any = true, true end
+			if n then out[n] = true end
 		end
 	end)
-	return any and out or nil
+	return next(out) ~= nil and out or nil
 end
 
 -- The terminals of each station of a group (BHP's build.groupTerminals):
@@ -271,8 +278,9 @@ function read.groupTerminals(group)
 			for j, t in ipairs(toList(sc and sc.terminals)) do
 				local pax = false
 				pcall(function() pax = t.passengersLoad == true or t.passengersUnload == true end)
-				list[j] = { passengers = pax, modes = terminalModes(t, group, i - 1, j - 1) }
+				list[j] = { passengers = pax, modes = ownModes(t) }
 			end
+			for j, t in ipairs(list) do t.modes = terminalModes(t.modes, group, i - 1, j - 1) end
 			out[i] = list
 		end
 	end)
@@ -304,9 +312,9 @@ local function cargoStation(group)
 end
 
 -- What a town's stop is, for the candidates (BHP's read.recordStops'
--- tests, spec 5.2): street = a street stop (EDGE_OBJECT), rail = the
--- group takes trains, cargoOnly = a cargo station or a stop of cargo lines
--- only (BHP's present.cargoOnly).
+-- tests): street = a street stop (EDGE_OBJECT), rail = the group takes trains,
+-- cargoOnly = a cargo station or a stop of cargo lines only (BHP's
+-- present.cargoOnly).
 function read.stopKind(group, station)
 	local rail = enum("Carrier.RAIL")
 	local carriers = carriersOf(group)
@@ -339,8 +347,8 @@ function read.towns()
 	return towns
 end
 
--- The stations the game lists as the town's (stationSystem.getStations,
--- spec 5.2: the town's only).
+-- The stations the game lists as the town's (stationSystem.getStations: the
+-- town's only).
 function read.townStations(town)
 	local ok, list = pcall(api.engine.system.stationSystem.getStations, town)
 	if not ok then return {} end
@@ -348,7 +356,7 @@ function read.townStations(town)
 end
 
 -- What a station reaches on the passengers' side (getStationCatchables
--- with cargo false, as tf3ctl stations --catchment asks; spec 5.3).
+-- with cargo false, as tf3ctl stations --catchment asks).
 function read.catchables(station)
 	local ok, list = pcall(api.engine.system.catchmentAreaSystem.getStationCatchables, station, false)
 	if not ok then return {} end
@@ -431,14 +439,29 @@ function read.canFindPath()
 	return ok and callable(fn) and enum("TransportMode.BUS") ~= nil
 end
 
--- The vehicle nodes of every terminal of a group, up to PATH_NODES.
+-- A node id of a component as one of our own (as base's
+-- mission_pathfinding_util.tl 53 makes them), to be kept over the searches:
+-- the component's own came to name other nodes after some hundred searches
+-- [計測]. nil when it cannot be made.
+local function copyNode(n)
+	local ok, c = pcall(function()
+		local e, i = tonumber(n.entity), tonumber(n.index)
+		if e == nil or i == nil then error("no entity or index") end
+		return api.type.NodeId.new(e, i)
+	end)
+	if ok and c ~= nil then return c end
+	read.log("nodecopy", "a terminal's node is not read: " .. tostring(c))
+	return nil
+end
+
+-- The vehicle nodes of every terminal of a group, up to PATH_NODES (copies).
 function read.stopNodes(group)
 	local out = {}
 	for _, station in ipairs(read.groupStations(group)) do
 		local st = read.comp(station, "STATION")
 		pcall(function()
 			for _, t in ipairs(toList(st.terminals)) do
-				if t.vehicleNodeId ~= nil and #out < read.PATH_NODES then out[#out + 1] = t.vehicleNodeId end
+				if t.vehicleNodeId ~= nil and #out < read.PATH_NODES then out[#out + 1] = copyNode(t.vehicleNodeId) end
 			end
 		end)
 	end
@@ -458,14 +481,45 @@ local function clockMs()
 end
 read.clockMs = clockMs
 
--- Whether a bus finds a way from one of the nodes from to one of to (the
--- base game's findPathNodeToNode with BUS): true, false (no way), nil (not
--- asked or not read). The second value is what read.pathArrives said of
--- the path's end (true, false, nil; nil also when there was no path to
--- look at), kept for the e2e: a path whose end is not seen at one of to
--- counts as not read (nil), not as no way, since that the end node is one
--- of the last edge's conns is not measured in the game [推測].
-function read.findPath(from, to)
+-- The lane edge a step of a path runs on: the step's edge (edgeId, or [1])
+-- in its entity's TRANSPORT_NETWORK (index + 1). An error when it is not
+-- there (call it guarded).
+local function stepEdge(step)
+	local edge = step.edgeId
+	if edge == nil then edge = step[1] end
+	local tn = read.comp(tonumber(edge.entity), "TRANSPORT_NETWORK")
+	return tn.edges[tonumber(edge.index) + 1]
+end
+
+-- How long a path of n steps is (m): the sum of its edges' lengths. nil when
+-- one of them is not read (a part of the way would pass for a short road).
+local function pathLength(path, n)
+	local sum = 0
+	local ok, err = pcall(function()
+		for i = 1, n do
+			local len = stepEdge(path[i]).geometry.length
+			if type(len) ~= "number" or not (len >= 0 and len < math.huge) then
+				error("step " .. i .. " has the length " .. tostring(len))
+			end
+			sum = sum + len
+		end
+	end)
+	if ok then return sum end
+	read.log("pathlength", "a path's length is not read: " .. tostring(err))
+	return nil
+end
+
+-- A step of a path as plain numbers, to be kept while the edges are read.
+local function plainStep(step)
+	local edge = step.edgeId
+	if edge == nil then edge = step[1] end
+	return { edgeId = { entity = tonumber(edge.entity), index = tonumber(edge.index) } }
+end
+
+-- The base game's findPathNodeToNode with BUS, from one of the nodes from to
+-- one of to: the path's steps (plainStep; an empty one: not read) and their
+-- number, false (no way) or nil (not asked or not read).
+local function searchPath(from, to)
 	local mode = enum("TransportMode.BUS")
 	if mode == nil or type(from) ~= "table" or type(to) ~= "table" or #from == 0 or #to == 0 then return nil end
 	local t0 = clockMs()
@@ -483,9 +537,29 @@ function read.findPath(from, to)
 	pcall(function() n = #path end)
 	if n == nil then return nil end
 	if n == 0 then return false end
+	local steps = {}
+	for i = 1, n do
+		local okS, step = pcall(function() return plainStep(path[i]) end)
+		steps[i] = okS and step or {}
+	end
+	return steps, n
+end
+
+-- Whether a bus finds a way from one of the nodes from to one of to
+-- (searchPath): true, false (no way), nil (not asked or not read). The second
+-- value is what read.pathArrives said of the path's end (true, false, nil;
+-- nil also when there was no path to look at), kept for the e2e: a path whose
+-- end is not seen at one of to counts as not read (nil), not as no way, since
+-- that the end node is one of the last edge's conns is not measured in the
+-- game [推測]. The third value is the path's length (m), nil when there is no
+-- path or a step's length is not read.
+function read.findPath(from, to)
+	local path, n = searchPath(from, to)
+	if not path then return path end
 	local arrives = read.pathArrives(path[n], to)
-	if arrives == true then return true, true end
-	return nil, arrives
+	local road = pathLength(path, n)
+	if arrives == true then return true, true, road end
+	return nil, arrives, road
 end
 
 -- A NodeId as text ("entity.index"), to compare two of them (BHP's
@@ -503,10 +577,9 @@ function read.nodeKey(n)
 end
 
 -- Whether a path's last step ends at one of the nodes to, as BHP's
--- findPath reads its arrive: the step's edge (edgeId, or [1]) in its
--- entity's TRANSPORT_NETWORK (index + 1), one of whose conns is one of
--- to. true, false (an end of the edge was read and none is one of to), nil
--- (the edge, no end of it, or every node of to, not read).
+-- findPath reads its arrive: the step's edge (stepEdge), one of whose
+-- conns is one of to. true, false (an end of the edge was read and none is
+-- one of to), nil (the edge, no end of it, or every node of to, not read).
 function read.pathArrives(last, to)
 	local want, any = {}, false
 	for _, node in ipairs(to) do
@@ -516,10 +589,7 @@ function read.pathArrives(last, to)
 	if not any then return nil end
 	local found, read2 = false, false
 	pcall(function()
-		local edge = last.edgeId
-		if edge == nil then edge = last[1] end
-		local tn = read.comp(tonumber(edge.entity), "TRANSPORT_NETWORK")
-		local e = tn.edges[tonumber(edge.index) + 1]
+		local e = stepEdge(last)
 		-- read2 only when an end gives a node key: an edge whose ends give
 		-- none says nothing of where the path ends (false would mislead the e2e)
 		for i = 1, 2 do
@@ -532,6 +602,33 @@ function read.pathArrives(last, to)
 	end)
 	if not read2 then return nil end
 	return found
+end
+
+-- Whether a bus finds a way from one of the nodes from to any of the stops,
+-- in one search: tos = { {node}, ... }, the nodes of each (all of them are
+-- asked for: PATH_NODES is a stop's own limit). true and which of tos the
+-- path ends at (nil: its end is not seen at one of them), false (no way to
+-- any), nil (not asked or not read).
+function read.findPathToAny(from, tos)
+	local to, whose = {}, {}
+	for i, nodes in ipairs(type(tos) == "table" and tos or {}) do
+		for _, node in ipairs(nodes) do
+			to[#to + 1] = node
+			local k = read.nodeKey(node)
+			if k then whose[k] = i end
+		end
+	end
+	local path, n = searchPath(from, to)
+	if not path then return path end
+	local at = nil
+	pcall(function()
+		local e = stepEdge(path[n])
+		for i = 1, 2 do
+			local k = read.nodeKey(e.conns[i])
+			if k and at == nil then at = whose[k] end
+		end
+	end)
+	return true, at
 end
 
 ------------------------------------------------------------------------
@@ -584,8 +681,8 @@ local function metadataOf(modelId)
 end
 
 local busCache = {}
--- Whether a model's transportVehicle.transportModes has BUS (spec 4.4 (a),
--- 6.1; a truck's has TRUCK).
+-- Whether a model's transportVehicle.transportModes has BUS (a truck's has
+-- TRUCK).
 function read.modelIsBus(modelId)
 	if busCache[modelId] ~= nil then return busCache[modelId] end
 	local bus = enum("TransportMode.BUS")
@@ -608,7 +705,7 @@ function read.modelName(modelId)
 end
 
 -- The noise score the vehicle store shows (metadata.emissions.noise.score,
--- 0-100; tf3_kb vehicle.md 41) [ソース]; nil when not read.
+-- 0-100) [ソース]; nil when not read.
 local function noiseOf(md)
 	local s = nil
 	pcall(function() s = md.emissions.noise.score end)
@@ -703,9 +800,8 @@ end
 
 -- A vehicle's age as base's line window shows it: vehicle_util.getAge(v)
 -- (gui/line_vehicle_mgmt/vehicle_util.tl 297-313) [ソース]: { age (the
--- text), purchaseTime }. nil when the module or the call fails (spec 4.4:
--- the row is not shown then). Whether a mod's GUI Lua can ug_require it is
--- not on record (spec 14).
+-- text), purchaseTime }. nil when the module or the call fails (the row is
+-- not shown then). Whether a mod's GUI Lua can ug_require it is not on record.
 function read.age(vehicle)
 	local okM, vu = pcall(ug_require, "::/gui/line_vehicle_mgmt/vehicle_util.tl")
 	if not okM or type(vu) ~= "table" or type(vu.getAge) ~= "function" then
@@ -750,9 +846,9 @@ function read.isDepot(depot)
 end
 
 -- Where a station stands: its first catchment area (BHP's
--- read.stationPosition). An industry's own station may have none [計測,
--- tf3_kb routing.md], so then its box, then its construction's place:
--- without it a depot beside the industry would count as far from the line.
+-- read.stationPosition). An industry's own station may have none [計測], so then
+-- its box, then its construction's place: without it a depot beside the
+-- industry would count as far from the line.
 local function stationPos(station)
 	-- (a stop with no station yet: the engine is not asked about nothing)
 	if type(station) ~= "number" then return nil end
@@ -765,6 +861,16 @@ local function stationPos(station)
 	return transfPos(read.constructionOfStation(station))
 end
 
+-- Where a group stands, read as a line's stops are: its first station that
+-- has a place. nil with none.
+function read.stopPos(group)
+	for _, st in ipairs(read.groupStations(group)) do
+		local x, y = stationPos(st)
+		if x then return x, y end
+	end
+	return nil
+end
+
 -- Where a line's stops are ({ {x, y} }), as the game has the line now, and
 -- how many of them were not read (BHP's read.lineStopPoints).
 function read.lineStopPoints(line)
@@ -772,8 +878,10 @@ function read.lineStopPoints(line)
 	local comp = read.comp(line, "LINE")
 	if not comp then return out, missing end
 	pcall(function()
-		for _, stop in ipairs(toList(comp.stops)) do
-			local x, y = stationPos(read.groupStations(stop.stationGroup)[stop.station + 1])
+		local stops = {}
+		for i, stop in ipairs(toList(comp.stops)) do stops[i] = { group = stop.stationGroup, station = stop.station } end
+		for _, stop in ipairs(stops) do
+			local x, y = stationPos(read.groupStations(stop.group)[stop.station + 1])
 			if x then out[#out + 1] = { x = x, y = y } else missing = missing + 1 end
 		end
 	end)

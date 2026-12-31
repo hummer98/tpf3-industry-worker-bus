@@ -1,10 +1,9 @@
 -- Industry Worker Bus: the errors the dialog side caught (guard.lua), for
--- the remote probe's errors command (spec 11), as Bus & Tram Hub Planner's
--- diag.lua keeps them (cut to the errors; no marks). error() may run in a
--- recipe body (a worker thread, where api.gui crashed the game: remote
--- probe KNOWN_BEHAVIOR.md), so it only touches the list; flush() writes it
--- to the GUI save data and runs on the main thread (a join, a click).
--- Pure Lua; the save data through diag.env.
+-- the remote probe's errors command, as Bus & Tram Hub Planner's diag.lua
+-- keeps them (cut to the errors; no marks). error() may run in a recipe body
+-- (a worker thread, where api.gui crashed the game), so it only touches the
+-- list; flush() writes it to the GUI save data and runs on the main thread (a
+-- join, a click). Pure Lua; the save data through diag.env.
 local diag = {}
 
 diag.KEY = "hummer_industry_worker_bus.e2e.diag"

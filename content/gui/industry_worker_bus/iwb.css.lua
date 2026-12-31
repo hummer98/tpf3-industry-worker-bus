@@ -1,10 +1,9 @@
 -- Industry Worker Bus: the styles of the dialog and the stop tab's
 -- section. Selectors as base's stylesheets write them (Widget!class); no
 -- "_" in a selector or a recipe name: TF3's CSS reads names as
--- [%a%d%-]+ and a rule with "_" silently matches nothing (tf3_kb gui.md,
--- tf3-kb 5f3beb24; spec 14 note). Colours by name from base's
--- default_colors.gres; the vanilla UI kit's values (tokens.css) when that
--- cannot be read (the unit tests).
+-- [%a%d%-]+ and a rule with "_" silently matches nothing. Colours by name
+-- from base's default_colors.gres; the vanilla UI kit's values (tokens.css)
+-- when that cannot be read (the unit tests).
 local ssu = require "::/gui/main/stylesheetutil.lua"
 
 function data()
@@ -23,27 +22,26 @@ function data()
 
 	-- the dialog: base's dialog width 440 at least, wider with its content up
 	-- to 600 (the bus names: a long one ran the ComboBox past a dialog held
-	-- at 440, the user's test play 2026-12-09). Base has windows that size
+	-- at 440). Base has windows that size
 	-- between a min and a max the same way (debug.css.lua Window!debug-view
 	-- 460..1260, internal.css.lua Window!camera-manager 700.., entity_window
 	-- .css.lua the height up to 900 [ソース]); a MOD window that grew with
-	-- its content's least width is on record (tf3_kb gui.md, BHP's, measured
-	-- resizable) [計測], this one's is read by the e2e (layout).
-	-- Not at the screen's middle: the camera puts the home stop and its mark
-	-- there, and a dialog there hid them (E-20261208-iwb-second). Right of
-	-- the middle, just left of the industry window: dialog.lua opens it at
-	-- 1 / 0.5 with the anchor at its right middle, and the right margin keeps
-	-- it off base's entity window (anchor top right, width 450, right margin
-	-- 30: entity_window_sizes.lua WindowFullWidth, WindowMargins;
-	-- entity_window.css.lua) with 15 between. So it grows to the left only.
-	-- On a screen under about 1900 UI px wide it reaches the middle again.
-	-- The numbers are sizes.lua's (layout.lua reads the drawn dialog with
-	-- the same ones), required from the stylesheet as BHP's bhp.css.lua
-	-- requires its geometry.lua (pcall there too). That such a require works
-	-- in the stylesheet's state is not on record [推測: BHP's resize
-	-- classes, made only when it works, are drawn]; the e2e reads it (the
-	-- dialog 440..600 wide). Should it fail, the sizes' rules are left out
-	-- (no second copy of the numbers here) and the rest still applies.
+	-- its content's least width is on record (BHP's, measured resizable) [計測],
+	-- this one's is read by the e2e (layout). Not at the screen's middle: the
+	-- camera puts the home stop and its mark there, and a dialog there hid
+	-- them [計測]. Right of the middle, just left of the industry window:
+	-- dialog.lua opens it at 1 / 0.5 with the anchor at its right middle, and
+	-- the right margin keeps it off base's entity window (anchor top right,
+	-- width 450, right margin 30: entity_window_sizes.lua WindowFullWidth,
+	-- WindowMargins; entity_window.css.lua) with 15 between. So it grows to
+	-- the left only. On a screen under about 1900 UI px wide it reaches the
+	-- middle again. The numbers are sizes.lua's (layout.lua reads the drawn
+	-- dialog with the same ones), required from the stylesheet as BHP's
+	-- bhp.css.lua requires its geometry.lua (pcall there too). That such a
+	-- require works in the stylesheet's state is not on record [推測: BHP's
+	-- resize classes, made only when it works, are drawn]; the e2e reads it
+	-- (the dialog 440..600 wide). Should it fail, the sizes' rules are left
+	-- out (no second copy of the numbers here) and the rest still applies.
 	local okZ, Z = pcall(require, "hummer_industry_worker_bus::/gui/industry_worker_bus/sizes.lua")
 	if not okZ or type(Z) ~= "table" then
 		print("[IWB] iwb.css.lua: sizes.lua not read, the dialog's sizes left out: " .. tostring(Z))

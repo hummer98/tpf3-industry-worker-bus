@@ -1,10 +1,9 @@
--- Industry Worker Bus: the dialog's state and what its buttons do (spec 4,
--- 7, 8, 9), apart from the drawing (dialog.lua), so the buttons, the
--- remote probe's commands (bridge.lua) and the unit tests run the same
--- functions.
+-- Industry Worker Bus: the dialog's state and what its buttons do, apart from
+-- the drawing (dialog.lua), so the buttons, the remote probe's commands
+-- (bridge.lua) and the unit tests run the same functions.
 --
--- One dialog at a time (spec 3, 15.1 the filled point 29): open() closes
--- the one before. Pure Lua: the game is reached through deps:
+-- One dialog at a time: open() closes the one before. Pure Lua: the game is
+-- reached through deps:
 --   deps.R      the reader (pick.lua's list; game_read.lua in the game)
 --   deps.B      the builder: lineFor(groups) -> line, ok; createLine(name,
 --               line, done(entity | nil, err), industry); buyBus(line, model, depot,
@@ -27,12 +26,12 @@ local current = nil
 local serial = 0
 -- the result of the last press that finished, kept apart from the dialog:
 -- a "路線を作る" that went well closes the dialog (M.closesAfter), and the
--- read port still has to show it (spec 7.4, 11 lastResult)
+-- read port still has to show it
 local last = nil
 -- the industries whose press waits for the game's answers: { [industry] =
 -- the session that pressed }. A dialog closed and opened again for the
--- same industry stays busy until those answers came (spec 7.4: no second
--- line while the first is being made).
+-- same industry stays busy until those answers came (no second line while the
+-- first is being made).
 local inflight = {}
 
 local function T(deps, key, values)
@@ -61,10 +60,10 @@ local function decideAgain(s, deps)
 	if not onSale(s, model) then s.model = s.ev.busChoice and s.ev.busChoice.model or nil end
 end
 
--- Opens the dialog for an industry: the decisions of spec 5 and 6 once,
+-- Opens the dialog for an industry: the decisions (the stop, the bus) once,
 -- the count 1 and the bus of the three steps (neither is kept from an
 -- earlier open), the camera moved to the stop and its mark drawn (none
--- when there is no stop, spec 9). Closes the dialog open before.
+-- when there is no stop). Closes the dialog open before.
 function M.open(industry, deps)
 	M.close(deps)
 	serial = serial + 1
@@ -82,7 +81,7 @@ function M.open(industry, deps)
 	return s
 end
 
--- Closes the open dialog: its mark goes with it (spec 9). false when none.
+-- Closes the open dialog: its mark goes with it. false when none.
 function M.close(deps)
 	local s = current
 	current = nil
@@ -94,7 +93,7 @@ end
 
 function M.current() return current end
 
--- How many dialogs are open (spec 3: one at most).
+-- How many dialogs are open (one at most).
 function M.count() return current and 1 or 0 end
 
 -- The bus and the count chosen (the ComboBox, the Segmented Control).
@@ -122,7 +121,7 @@ function M.buttons(s)
 	return pick.buttons(s and s.ev, s and s.busy)
 end
 
--- The dialog's button row, left to right (spec 4).
+-- The dialog's button row, left to right.
 M.BUTTON_ROW = {
 	{ which = "create", key = "IWB_CREATE", class = "primary" },
 	{ which = "add", key = "IWB_ADD", class = "primary" },
@@ -132,7 +131,7 @@ M.BUTTON_ROW = {
 -- The buttons the dialog shows, in BUTTON_ROW's order: { which, key,
 -- class, enabled, why }, the hidden ones left out. A list without holes:
 -- the dialog once put nil (a hidden button) in a table literal and ipairs
--- stopped there, so a line's dialog showed no button at all (IWB-C).
+-- stopped there, so a line's dialog showed no button at all.
 function M.buttonRow(s)
 	local b = M.buttons(s)
 	local out = {}
@@ -145,7 +144,7 @@ function M.buttonRow(s)
 	return out
 end
 
--- The result line (spec 10.2) of a finished press.
+-- The result line of a finished press.
 local function resultOf(s, r, deps)
 	local why = r.why
 	if r.action == "replace" then
@@ -173,10 +172,10 @@ local function resultOf(s, r, deps)
 	return { key = key, values = values }
 end
 
--- Whether a finished press closes the dialog and opens the line's window
--- (spec 7.1 5): "路線を作る" that made the
--- line and bought every bus asked for. A failure, or fewer buses than
--- asked, keeps the dialog with its result line (the player reads why).
+-- Whether a finished press closes the dialog and opens the line's window:
+-- "路線を作る" that made the line and bought every bus asked for. A failure, or
+-- fewer buses than asked, keeps the dialog with its result line (the player
+-- reads why).
 function M.closesAfter(r)
 	return type(r) == "table" and r.action == "create" and r.why == nil and type(r.line) == "number" and r.line >= 0
 		and (r.bought or 0) >= (r.wanted or 0)
@@ -187,8 +186,8 @@ end
 function M.lastResult() return last end
 
 -- The end of a press: not busy, the result kept (lastResult, the result
--- line), the decisions made again (the dialog shows the line now, spec 7.1
--- 5) without moving the camera; the chosen bus kept when still on sale.
+-- line), the decisions made again (the dialog shows the line now) without
+-- moving the camera; the chosen bus kept when still on sale.
 -- When the dialog that pressed was closed and the same industry's dialog
 -- opened again, that one takes the result (it is the one shown). A create
 -- that closes the dialog (M.closesAfter) leaves the line in s.openLine for
@@ -222,10 +221,9 @@ local function finish(pressed, r, deps, onDone)
 end
 
 -- Buys n buses of the model for the line one after the other; stops at the
--- first that is not bought (spec 7.2, 15.1 the filled point 19). The depot
--- is decided once, before the first, and all are bought there. A far one
--- buys nothing (r.why "fardepot") unless it is agreed: the depot whose note
--- was on the dialog when its button was pressed (spec 15.5).
+-- first that is not bought. The depot is decided once, before the first, and
+-- all are bought there. A far one buys nothing (r.why "fardepot") unless it is
+-- agreed: the depot whose note was on the dialog when its button was pressed.
 local function buyN(s, deps, line, n, x, y, agreed, r, done)
 	local check = pick.depotCheck(line, x, y, deps.R)
 	if not check.depot then
@@ -266,7 +264,7 @@ local function pressCreate(s, deps, onDone)
 	local okL, lineObj, ok = pcall(deps.B.lineFor, { home.group, own.group })
 	if not okL or not ok then
 		-- a stop without a terminal: nothing is sent (the engine asserted on
-		-- one, spec 7.1 1)
+		-- one)
 		r.why = "noterminal"
 		r.error = not okL and tostring(lineObj) or nil
 		return finish(s, r, deps, onDone)
@@ -294,8 +292,8 @@ local function pressAdd(s, deps, onDone)
 	buyN(s, deps, ex.line, s.count, home.x, home.y, agreed, r, function() finish(s, r, deps, onDone) end)
 end
 
--- The confirmation of the replace (spec 7.3): { text, n, model,
--- modelName }; the dialog shows it and confirmReplace runs on "置き換える".
+-- The confirmation of the replace: { text, n, model, modelName }; the dialog
+-- shows it and confirmReplace runs on "置き換える".
 local function askReplace(s, deps)
 	local ex = s.ev.existingLine
 	local b = onSale(s, s.model)
@@ -309,7 +307,7 @@ end
 -- s.confirm, then confirmReplace). Returns { sent = true } when the game
 -- was asked, { asked = true } for the replace's question, or { sent =
 -- false, why } when the button cannot be pressed now (busy: an answer is
--- still to come; nothing more is sent, spec 7.4).
+-- still to come; nothing more is sent).
 function M.press(s, which, deps, onDone)
 	if not s or s.closed then return { sent = false, why = "closed" } end
 	local b = M.buttons(s)[which]
@@ -328,11 +326,9 @@ end
 
 -- "置き換える" in the confirmation: every bus of the line to the chosen
 -- model, one after the other, also those of the same model; a refusal
--- does not stop the rest (spec 7.3, 15.1 the filled points 16, 32). The
--- count is not used.
--- confirm: the question as it was asked (base's dialog closes it, and
--- cancelReplace clears s.confirm, before "置き換える" runs); s.confirm when
--- not given.
+-- does not stop the rest. The count is not used. confirm: the question as it
+-- was asked (base's dialog closes it, and cancelReplace clears s.confirm,
+-- before "置き換える" runs); s.confirm when not given.
 function M.confirmReplace(s, deps, onDone, confirm)
 	confirm = confirm or (s and s.confirm)
 	if not s or s.closed or not confirm then return { sent = false, why = "noconfirm" } end
@@ -368,11 +364,11 @@ function M.confirmReplace(s, deps, onDone, confirm)
 	return { sent = true }
 end
 
--- "車庫を見る" under the far depot's note (spec 15.5): the camera goes to
--- the depot, nothing else changes; also while an answer is awaited. A depot
--- that is gone: the camera stays and the decisions are made again. What was
--- sent is kept in s.view.depot for the read port. Returns { sent = true }
--- or { sent = false, why = "closed" | "nobutton" | "gone" | "noplace" |
+-- "車庫を見る" under the far depot's note: the camera goes to the depot, nothing
+-- else changes; also while an answer is awaited. A depot that is gone: the
+-- camera stays and the decisions are made again. What was sent is kept in
+-- s.view.depot for the read port. Returns { sent = true } or { sent = false,
+-- why = "closed" | "nobutton" | "gone" | "noplace" |
 -- "camera" }.
 function M.showDepot(s, deps)
 	if not s or s.closed then return { sent = false, why = "closed" } end
@@ -407,8 +403,8 @@ function M.cancelReplace(s)
 	if s then s.confirm = nil end
 end
 
--- What the dialog shows, for the remote probe (spec 11 dialog): the
--- values decided at open and drawn.
+-- What the dialog shows, for the remote probe: the values decided at open and
+-- drawn.
 function M.report(s)
 	if not s or s.closed then return { open = false } end
 	local ev = s.ev or {}
@@ -418,7 +414,7 @@ function M.report(s)
 	return { open = true, industry = s.industry, mode = ev.mode, model = s.model, count = s.count, busy = s.busy == true,
 		confirm = s.confirm and { text = s.confirm.text, n = s.confirm.n, model = s.confirm.model } or nil,
 		stopGroup = h and h.group or nil, stopName = h and h.name or nil, residents = h and h.residents or nil,
-		dist = h and h.dist or nil, busStep = ev.busChoice and ev.busChoice.step or nil,
+		dist = h and h.dist or nil, road = h and h.road or nil, busStep = ev.busChoice and ev.busChoice.step or nil,
 		line = ev.existingLine and ev.existingLine.line or nil, notes = notes,
 		result = s.result and s.result.key or nil }
 end

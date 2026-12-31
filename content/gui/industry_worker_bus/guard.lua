@@ -5,7 +5,7 @@
 -- (gui/main/react.lua calls the recipe function and the joins without
 -- pcall). The engine then only logs "ReactFramework::Step() failed", reloads
 -- the whole UI ("try auto-reload") and the error text and the traceback are
--- not written anywhere (e2e E-20261127-04). Here the error is caught, written
+-- not written anywhere. Here the error is caught, written
 -- to the log once with its traceback, and the caller draws an error line.
 --
 -- Nothing is written while nothing fails. The line is printed right away:
@@ -14,8 +14,8 @@
 -- also logs from recipe bodies: react.lua collectMeta).
 --
 -- Each caught error also goes to diag.lua (the e2e's errors command reads
--- it from the GUI save data), because no [BHP] line came out in two e2e
--- runs (BUG.md BHP-1) and print from the react state may not reach the log.
+-- it from the GUI save data), because in two e2e runs no line came
+-- out, and print from the react state may not reach the log.
 -- The line goes out through print and, as a second line marked [IWB:d],
 -- through debugPrint (the remote probe's lines come out that way): which of
 -- the two reaches stdout.txt is not known yet.
@@ -41,7 +41,7 @@ end
 
 -- t[i] .. t[j], nils included. Not table.unpack(t, i, j): in the game's
 -- GUI Lua ("Lua 5.2") it gives the whole table, i and j ignored, and the
--- global unpack is nil (IWB-1, measured 2026-12-08; pick.lua keeps the same one).
+-- global unpack is nil (measured 2026-12-08; pick.lua keeps the same one).
 local function unpackRange(t, i, j)
 	if i > j then return end
 	return t[i], unpackRange(t, i + 1, j)

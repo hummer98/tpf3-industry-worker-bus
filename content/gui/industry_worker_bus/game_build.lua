@@ -1,15 +1,15 @@
--- Industry Worker Bus: makes the line and buys or replaces the buses (spec
--- 7), the builder session.lua calls (deps.B). GUI side, through
--- api.cmd.sendCommand like the base GUI, one command at a time (each step
--- in the callback of the one before).
+-- Industry Worker Bus: makes the line and buys or replaces the buses, the
+-- builder session.lua calls (deps.B). GUI side, through api.cmd.sendCommand
+-- like the base GUI, one command at a time (each step in the callback of the
+-- one before).
 --
 -- Taken from Bus & Tram Hub Planner (bus_hub_planner/game_build.lua):
 -- send, passengerConfig, vehicleModes, alternativesFor, makeLine, partFor,
 -- configFor, gameTime, buyConsist (as buyBus), replaceVehicle
 -- (as replaceBus), and the answer of makeLineCreateCmd as build.run reads
 -- it. Changed here: a line whose stops did not all get a terminal is not
--- sent (spec 7.1 1: the engine asserted on a stop with none; BHP's
--- makeLine puts 0 / 0 then), and a bus is one model (no consists).
+-- sent (the engine asserted on a stop with none; BHP's makeLine puts 0 / 0
+-- then), and a bus is one model (no consists).
 local read = require "hummer_industry_worker_bus::/gui/industry_worker_bus/game_read.lua"
 local consist = require "hummer_industry_worker_bus::/gui/industry_worker_bus/consist.lua"
 

@@ -7,6 +7,17 @@ All notable changes to Auto Commuter Bus Line to Industry are recorded here. The
 
 ## [Unreleased]
 
+### Changed
+- The dialog now picks the town first: the one with the bus stop that has the
+  shortest way to the industry by road. Before, the number of residents and
+  the straight-line distance counted, so a town across the water could be
+  picked though its buses had to go a long way round. How many people a town
+  has no longer matters. The stop in that town is then the one with the best
+  balance of residents and distance (residents divided by the square of the
+  distance by road). Lines already made keep their stops.
+- The distance shown for the stop is the distance by road, also for a line
+  that is already there.
+
 ## [1.2.0] - 2026-12-31
 
 ### Added

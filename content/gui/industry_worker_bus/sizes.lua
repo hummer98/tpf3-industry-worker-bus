@@ -1,10 +1,9 @@
 -- Industry Worker Bus: the dialog's sizes in UI px, in one place. The
 -- stylesheet (iwb.css.lua) draws with them and layout.lua reads the drawn
--- dialog with them (the window's node ref holds its right margin, IWB-2
--- [計測 E-20261209-iwb-layout]), so a number changed here changes both.
--- Pure Lua: no game call (the stylesheet's state loads it too; BHP's
--- bhp.css.lua loads its geometry.lua and section.lua the same way, in a
--- pcall).
+-- dialog with them (the window's node ref holds its right margin [計測]), so a
+-- number changed here changes both. Pure Lua: no game call (the stylesheet's
+-- state loads it too; BHP's bhp.css.lua loads its geometry.lua and section.lua
+-- the same way, in a pcall).
 local sizes = {}
 
 -- base's entity window: anchored top right, width 450, right margin 30

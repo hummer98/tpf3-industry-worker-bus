@@ -1,21 +1,19 @@
 -- Industry Worker Bus: the section in an industry window's stop tab
--- (iwb_stop_card.res.lua, spec 3), made as Bus & Tram Hub Planner's town
--- window section (bhp_town_card.script.lua: react.RegisterPluginRecipe and
--- content_card.ContentCard). One button, "通勤バスの路線", with a border
--- (secondary: a pressable thing in a row of values, guideline §15.2); it
--- opens the dialog (dialog.lua) for the industry whose own stop the tab
--- shows.
+-- (iwb_stop_card.res.lua), made as Bus & Tram Hub Planner's town window
+-- section (bhp_town_card.script.lua: react.RegisterPluginRecipe and
+-- content_card.ContentCard). One button, "通勤バスの路線", with a border (secondary:
+-- a pressable thing in a row of values, guideline §15.2); it opens the dialog
+-- (dialog.lua) for the industry whose own stop the tab shows.
 --
--- When the section is shown (spec 3 出る条件): the condition decides what
--- the extension point's params tell without a game call (not another
--- company's stop). Which industry the station group is the stop of, and
--- pick.button's conditions, read the game (pick.stopButton), and the
--- condition runs where the extension point builds its plugins, a recipe
--- body, which may be a worker thread where a game call crashed TF3 (remote
--- probe KNOWN_BEHAVIOR.md). So the plugin decides them in a join (the main
--- thread) and draws nothing (an empty layout) until it knows, and when
--- they do not hold (a town stop's station window among them). A failure
--- leaves the window as it was and logs one line.
+-- When the section is shown: the condition decides what the extension point's
+-- params tell without a game call (not another company's stop). Which industry
+-- the station group is the stop of, and pick.button's conditions, read the
+-- game (pick.stopButton), and the condition runs where the extension point
+-- builds its plugins, a recipe body, which may be a worker thread where a game
+-- call crashed TF3. So the plugin decides them in a join (the main thread) and
+-- draws nothing (an empty layout) until it knows, and when they do not hold (a
+-- town stop's station window among them). A failure leaves the window as it
+-- was and logs one line.
 local module = nil
 
 local function build()

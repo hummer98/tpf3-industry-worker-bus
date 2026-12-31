@@ -3,12 +3,11 @@
 -- The game is a fake: a small world of tables read through the reader
 -- pick.lua asks (fakeReader), a fake builder (fakeBuilder) and, for the
 -- files that call api directly (game_build.lineFor, the CSS, the remote
--- probe's commands), a stub api with only what they touch. The test names
--- are the spec's [単] names (industry_worker_bus_spec_20261207.md).
+-- probe's commands), a stub api with only what they touch.
 
 local root = (arg and arg[0] or "tests/run.lua"):match("^(.*)/tests/[^/]*$") or "."
 
--- IWB-1: the game's GUI Lua ("Lua 5.2", measured 2026-12-08) gives the
+-- The game's GUI Lua ("Lua 5.2", measured 2026-12-08) gives the
 -- whole table from table.unpack(t, i, j), i and j ignored, and has no global
 -- unpack. luajit's unpack is right, so a ranged unpack in the mod passed here
 -- and failed in the game. With --tf3-unpack the whole run is made under that
@@ -85,6 +84,23 @@ local function newWorld()
 		modelNames = {},
 		noroad = {},
 		unknownPath = {},
+		-- a stop's way to the industry's stop (road) and from it (roadBack), in
+		-- m: the straight distance between the two when not given. unread:
+		-- "there", "back" or "both", the ways whose length is not read; noback,
+		-- unknownBack: as noroad and unknownPath, from the industry only
+		road = {},
+		roadBack = {},
+		unread = {},
+		-- nothere: as noroad, to the industry only
+		noback = {},
+		nothere = {},
+		unknownBack = {},
+		-- the search from the industry's stop to many stops at once: anyUnread,
+		-- its answer is not read (a number: from the search after that many
+		-- on); first(stops) picks the one it ends at (nil:
+		-- the shortest way back)
+		anyUnread = false,
+		first = nil,
 		canFindPath = true,
 		ages = {},
 		-- the depot the game answers with (nil: none), and every depot that
@@ -94,6 +110,7 @@ local function newWorld()
 		names = {},
 		residentialEnum = RES,
 		paths = 0,
+		anyPaths = 0,
 	}
 	return W
 end
@@ -164,6 +181,7 @@ local function fakeReader(W)
 	end
 	function R.industryPos(ind) return W.industries[ind].x, W.industries[ind].y end
 	function R.groupPos(g) return W.groups[g].x, W.groups[g].y, W.groups[g].z end
+	function R.stopPos(g) return W.groups[g].x, W.groups[g].y end
 	function R.name(e)
 		if W.groups[e] then return W.groups[e].name end
 		if W.industries[e] then return "Clay pit" end
@@ -176,7 +194,36 @@ local function fakeReader(W)
 		local a, b = from[1] / 10, to[1] / 10
 		if W.noroad[a] or W.noroad[b] then return false end
 		if W.unknownPath[a] or W.unknownPath[b] then return nil end
-		return true
+		local g, dir = a, "there"
+		if a == 120 then g, dir = b, "back" end
+		if dir == "back" and W.noback[g] then return false end
+		if dir == "there" and W.nothere[g] then return false end
+		if dir == "back" and W.unknownBack[g] then return nil end
+		if W.unread[g] == dir or W.unread[g] == "both" then return true end
+		local road = (dir == "there" and W.road or W.roadBack)[g]
+		local p, own = W.groups[g], W.groups[120]
+		if road == nil and p.x and own.x then road = math.sqrt((p.x - own.x) ^ 2 + (p.y - own.y) ^ 2) end
+		return true, nil, road
+	end
+	function R.findPathToAny(from, tos)
+		W.paths, W.anyPaths = W.paths + 1, W.anyPaths + 1
+		eq(from[1], 1200, "from the industry's stop")
+		if W.anyUnread and W.anyPaths > (tonumber(W.anyUnread) or 0) then return nil end
+		local out, unknown = {}, false
+		for i, nodes in ipairs(tos) do
+			local g = nodes[1] / 10
+			if W.unknownPath[g] or W.unknownBack[g] then unknown = true
+			elseif not (W.noroad[g] or W.noback[g]) then
+				out[#out + 1] = { i = i, group = g, road = W.roadBack[g] or math.abs((W.groups[g].x or 0) - (W.groups[120].x or 0)) }
+			end
+		end
+		if #out == 0 then
+			if unknown then return nil end
+			return false
+		end
+		if W.first then return true, W.first(out).i end
+		table.sort(out, function(a, b) return a.road < b.road or (a.road == b.road and a.i < b.i) end)
+		return true, out[1].i
 	end
 	function R.buses() return W.buses end
 	function R.modelIsBus(m) return W.busModels[m] == true end
@@ -329,6 +376,31 @@ local function basic()
 	onSale(W, { { id = 11, name = "Bus A", capacity = 30, from = 1940, noise = 40 },
 		{ id = 12, name = "Bus B", capacity = 20, from = 1930, noise = 20 } })
 	return W, g
+end
+
+-- the probe's ctx, as remote_modext hands it (what the ext uses)
+local function probeCtx()
+	local ctx = { timeout = 20, sent = 0 }
+	function ctx.array(t) return t end
+	function ctx.appTime() return 0 end
+	function ctx.defer() return function(res, err) ctx.deferred = { res, err } end end
+	function ctx.sendCommand() ctx.sent = ctx.sent + 1 return false end
+	return ctx
+end
+
+local function loadExt(W)
+	package.loaded["hummer_industry_worker_bus::/remote_probe_ext.lua"] = nil
+	local ext = require("hummer_industry_worker_bus::/remote_probe_ext.lua")
+	local writes = {}
+	ext._test.env.getData = function(key) return saveData[key] end
+	ext._test.env.setData = function(key, value)
+		writes[#writes + 1] = key
+		saveData[key] = value
+		return true
+	end
+	ext._test.env.reader = function() return fakeReader(W) end
+	ext._test.env.camera = function() return nil end
+	return ext, writes
 end
 
 ------------------------------------------------------------------------
@@ -513,169 +585,829 @@ local function homeOf(W, errors)
 	return pick.homeStop(100, 120, fakeReader(W), W.res, errors or {})
 end
 
-test("test_pick_best_score", function()
+-- A stop of the town, d m straight from the industry's stop, whose way there
+-- is road m long (and back: roadBack, the same when not given).
+local function roadStop(W, town, d, n, road, roadBack)
+	W.townStations[town] = W.townStations[town] or {}
+	if not contains(W.towns, town) then W.towns[#W.towns + 1] = town end
+	local g = stop(W, d, { n }, { town = town })
+	W.road[g], W.roadBack[g] = road, roadBack or road
+	return g
+end
+
+local function candOf(cands, g)
+	for i, c in ipairs(cands) do
+		if c.group == g then return c, i end
+	end
+	error("no candidate " .. tostring(g), 2)
+end
+
+test("test_pick_town_by_road", function()
+	-- measured in the game: a logging camp across the water from the bigger
+	-- town, whose stops are the nearest in a straight line
 	local W = fresh()
-	local crowd = stop(W, 6000, { 400 }) -- 11.1e-6: many people, too far
-	local near = stop(W, 1000, { 9 }) -- 9e-6: the nearest, few people
-	local best = stop(W, 1500, { 60, 40 }) -- 44.4e-6
-	local home, cands = homeOf(W)
-	eq(home.group, best, "neither the nearest nor the one with the most residents")
-	eq(home.residents, 100)
+	local a2 = roadStop(W, 1, 2134, 679, 6635, 6654)
+	local a5 = roadStop(W, 1, 1898, 300, 6745, 6757)
+	local c1 = roadStop(W, 2, 2332, 259, 2702, 2735)
+	local c4 = roadStop(W, 2, 2432, 324, 3028, 2968)
+	local c3 = roadStop(W, 2, 2529, 138, 2869, 2897)
+	local c2 = roadStop(W, 2, 2092, 49, 2429, 2457)
+	local home, cands, checked, capped = homeOf(W)
+	eq(home.group, c1, "the best stop of the town with the shortest way")
+	eq(home.town, 2)
+	eq(home.road, 2702)
+	eq(home.residents, 259)
 	eq(home.path, "ok")
-	eq(home.score, 100 / (1500 * 1500))
-	-- the best score first; the ones not reached are counted and scored too
-	eq(cands[1].group, best)
-	eq(cands[2].group, crowd)
-	eq(cands[3].group, near)
-	eq(cands[2].residents, 400)
-	eq(cands[2].score, 400 / (6000 * 6000))
-	eq(cands[3].residents, 9)
-	eq(cands[2].excluded, nil)
-	eq(cands[3].excluded, nil)
-	eq(W.paths, 2, "no road looked for past the one taken")
+	eq(home.score, 259 / (2702 * 2702))
+	eq(checked, 5)
+	eq(capped, false)
+	-- the scores of the chosen town only
+	eq(candOf(cands, c4).score, 324 / (3028 * 3028))
+	eq(candOf(cands, c2).score, 49 / (2429 * 2429))
+	-- (not looked at: 138 / 2429^2 at the very best is less than what c1 has)
+	eq(candOf(cands, c3).excluded, "far")
+	eq(candOf(cands, a2).score, nil)
+	eq(candOf(cands, a5).score, nil)
+	-- looked at and not taken: the road, and no reason
+	eq(candOf(cands, a2).road, 6635)
+	eq(candOf(cands, a2).excluded, nil)
 end)
 
-test("test_pick_score_ties", function()
-	-- the same score: the nearer one (4 / 200^2 = 1 / 100^2)
+test("test_pick_road_beats_straight", function()
 	local W = fresh()
-	local far = stop(W, 200, { 4 })
-	local near = stop(W, 100, { 1 })
+	local across = roadStop(W, 1, 2200, 500, 37000)
+	local round = roadStop(W, 2, 2700, 40, 3000)
 	local home, cands = homeOf(W)
-	eq(cands[1].score, cands[2].score, "the scores are the same")
-	eq(home.group, near)
-	eq(cands[2].group, far)
-	-- the same distance too: the smaller group, whatever the town's order
-	W = fresh()
-	local a = stop(W, 300, { 7 })
-	local b = stop(W, -300, { 7 })
-	W.townStations[1][1], W.townStations[1][2] = W.townStations[1][2], W.townStations[1][1]
-	home, cands = homeOf(W)
-	eq(home.group, a)
-	eq(cands[2].group, b)
-	-- under 1 m counts as 1 m: a stop on the industry's place has a finite score
-	W = fresh()
-	local here = stop(W, 0, { 2 })
-	local half = stop(W, 0.5, { 3 })
-	home, cands = homeOf(W)
-	eq(home.group, half)
-	eq(home.score, 3)
-	eq(cands[2].group, here)
-	eq(cands[2].score, 2)
+	eq(home.group, round)
+	eq(cands[1].group, round, "the one the buses reach is looked at first")
+	eq(cands[2].group, across, "then the nearest in a straight line")
 end)
 
-test("test_pick_score_no_distance", function()
-	-- a stop whose place is not read: after the scored ones, before the empty ones
+test("test_pick_town_has_no_resident_minimum", function()
 	local W = fresh()
-	local empty = stop(W, 50, {})
-	local few = stop(W, 100, { 20 })
-	local many = stop(W, 100, { 900 })
-	local many2 = stop(W, 100, { 900 })
-	W.groups[few].x, W.groups[many].x, W.groups[many2].x = nil, nil, nil
-	local scored = stop(W, 9000, { 1 })
-	local _, cands = homeOf(W)
-	local order = { scored, many, many2, few, empty }
-	for i, g in ipairs(order) do eq(cands[i].group, g, "place " .. i) end
-	eq(cands[2].dist, nil)
-	eq(cands[2].score, nil)
-	-- taken when no scored one is linked
-	W.noroad[scored] = true
-	eq(homeOf(W).group, many)
-	-- the industry's place not read: no score at all, the most residents, one error
-	W = fresh()
-	W.industries[100].x = nil
-	stop(W, 100, { 5 })
-	local most = stop(W, 900, { 8 })
-	stop(W, 200, {})
-	local errors = {}
-	local home = homeOf(W, errors)
-	eq(home.group, most)
-	eq(home.score, nil)
-	eq(#errors, 1)
-	truthy(errors[1]:match("the industry's position not read"))
+	roadStop(W, 1, 900, 1, 1000)
+	local best = roadStop(W, 1, 950, 20, 1100)
+	roadStop(W, 1, 1000, 7, 1200)
+	roadStop(W, 2, 1300, 1000, 1400)
+	eq(homeOf(W).group, best, "a small town that is nearer, not the big one a little farther")
 end)
 
-test("test_pick_real_eye_factory", function()
+test("test_pick_stop_in_town_by_residents", function()
 	-- a town measured in the game: the nearest stop is in the shopping
 	-- streets and has few residents
 	local W = fresh()
-	local s2 = stop(W, 1551, { 19 })
-	local s1 = stop(W, 1673, { 141 })
-	local s4 = stop(W, 1751, { 130 })
-	local s3 = stop(W, 1846, { 41 })
-	local home, cands = homeOf(W)
+	roadStop(W, 1, 1551, 19, 1551)
+	local s1 = roadStop(W, 1, 1673, 141, 1673)
+	roadStop(W, 1, 1751, 130, 1751)
+	roadStop(W, 1, 1846, 41, 1846)
+	local home = homeOf(W)
 	eq(home.group, s1)
-	local order = { s1, s4, s3, s2 }
-	for i, g in ipairs(order) do eq(cands[i].group, g, "place " .. i) end
-	local scores = { 50.4, 42.4, 12.0, 7.9 } -- x 10^-6
-	for i, v in ipairs(scores) do
-		truthy(math.abs(cands[i].score * 1e6 - v) < 0.05, "score " .. i .. ": " .. cands[i].score * 1e6)
+	truthy(math.abs(home.score * 1e6 - 50.4) < 0.05, "score " .. home.score * 1e6)
+end)
+
+test("test_pick_stops_searching_when_no_better", function()
+	local W = fresh()
+	local near = roadStop(W, 1, 1000, 10, 1050) -- 9.07e-6
+	local longer = roadStop(W, 2, 1100, 90, 1300)
+	-- floor 1100 (straight - 100) is past the shortest road from here on
+	local few = roadStop(W, 1, 1200, 5, 1200) -- 4.1e-6 at the very best
+	local crowd = roadStop(W, 1, 1300, 300, 1500) -- 133e-6
+	local other = roadStop(W, 2, 1250, 9999, 1250)
+	local home, cands, checked, capped = homeOf(W)
+	eq(home.group, crowd)
+	eq(checked, 3)
+	eq(capped, false)
+	-- two from the industry to all that can win; near both ways; longer there
+	-- only (it is not better); crowd both ways
+	eq(W.paths, 7)
+	-- in the order they were looked at, then the rest, nearest first
+	for i, g in ipairs({ near, longer, crowd, few, other }) do eq(cands[i].group, g, "place " .. i) end
+	eq(cands[2].road, 1300)
+	eq(cands[2].excluded, nil)
+	eq(cands[3].excluded, nil, "the first step's mark goes when the second looks at it")
+	eq(cands[4].excluded, "far")
+	eq(cands[4].road, nil)
+	eq(cands[4].score, nil)
+	eq(cands[5].excluded, "far")
+	-- a floor just as long as the shortest road is still looked at
+	W = fresh()
+	roadStop(W, 1, 1000, 1, 1000)
+	local same = roadStop(W, 2, 1100, 2, 1000)
+	eq(homeOf(W).group, same)
+	-- nor is a stop of the town left out whose best possible score only equals
+	-- the best one's: the shorter road wins the tie (400 / 200^2 = 1600 / 400^2)
+	W = fresh()
+	roadStop(W, 1, 50, 1, 60)
+	local long = roadStop(W, 1, 300, 1600, 400)
+	local short = roadStop(W, 1, 300, 400, 200)
+	home, cands = homeOf(W)
+	eq(candOf(cands, long).score, candOf(cands, short).score)
+	eq(home.group, short)
+	W = fresh()
+	roadStop(W, 1, 1000, 1, 1000)
+	roadStop(W, 2, 1100.5, 2, 1000.5)
+	home, cands, checked = homeOf(W)
+	eq(checked, 1)
+end)
+
+test("test_pick_stop_no_way_back_in_town", function()
+	local W = fresh()
+	local near = roadStop(W, 1, 1000, 10, 1050)
+	local oneway = roadStop(W, 1, 1300, 300, 1500)
+	local second = roadStop(W, 1, 1400, 100, 1500)
+	W.noback[oneway] = true
+	local home, cands = homeOf(W)
+	eq(home.group, second)
+	eq(candOf(cands, oneway).excluded, "noroad")
+	eq(candOf(cands, oneway).road, nil)
+	eq(candOf(cands, oneway).score, nil)
+	eq(candOf(cands, near).excluded, nil)
+	-- looked at in the first step (there only, as it was longer), the best of
+	-- the town in the second: its way back is asked then
+	W = fresh()
+	near = roadStop(W, 1, 1000, 10, 1050)
+	oneway = roadStop(W, 1, 1100, 300, 1200)
+	W.noback[oneway] = true
+	-- (the common search not read: it would leave the one with no way back out)
+	W.anyUnread = true
+	home, cands = homeOf(W)
+	eq(home.group, near)
+	eq(candOf(cands, oneway).excluded, "noroad")
+	eq(W.paths, 5)
+	W.anyUnread, W.paths = false, 0
+	home, cands = homeOf(W)
+	eq(home.group, near)
+	eq(candOf(cands, oneway).excluded, "noroad")
+	eq(W.paths, 5, "of the best one's town: looked at in the second step only")
+end)
+
+test("test_pick_no_way_back", function()
+	-- the first step: the town with the shortest way there has none back
+	local W = fresh()
+	local oneway = roadStop(W, 1, 500, 100, 600)
+	local ok = roadStop(W, 2, 900, 10, 1000)
+	W.noback[oneway] = true
+	local home, cands = homeOf(W)
+	eq(home.group, ok)
+	eq(candOf(cands, oneway).excluded, "noroad")
+	-- nor does a one-way stop end the search
+	W = fresh()
+	oneway = roadStop(W, 1, 500, 100, 600)
+	W.noback[oneway] = true
+	home = homeOf(W)
+	eq(home, nil)
+end)
+
+test("test_pick_ties", function()
+	-- the towns: the same road, the more residents
+	local W = fresh()
+	local few = roadStop(W, 1, 300, 3, 500)
+	local many = roadStop(W, 2, 350, 9, 500)
+	eq(homeOf(W).group, many)
+	-- (its way back is asked like any better one's)
+	W.noback[many] = true
+	eq(homeOf(W).group, few)
+	-- the same residents too: the smaller group, whatever the towns' order
+	W = fresh()
+	local a = roadStop(W, 1, 350, 7, 500)
+	roadStop(W, 2, 300, 7, 500)
+	eq(homeOf(W).group, a)
+	W.towns = { 2, 1 }
+	eq(homeOf(W).group, a)
+	-- the stops of a town: the same score, the shorter road (4 / 200^2 = 1 / 100^2)
+	W = fresh()
+	local far = roadStop(W, 1, 200, 4, 200)
+	local near = roadStop(W, 1, 100, 1, 100)
+	local home, cands = homeOf(W)
+	eq(home.group, near)
+	eq(candOf(cands, far).score, home.score, "the scores are the same")
+	-- the same road too: the smaller group, whatever the town's order
+	W = fresh()
+	a = roadStop(W, 1, 300, 7, 300)
+	roadStop(W, 1, -300, 7, 300)
+	W.townStations[1][1], W.townStations[1][2] = W.townStations[1][2], W.townStations[1][1]
+	eq(homeOf(W).group, a)
+	-- under 1 m counts as 1 m: a stop on the industry's place has a finite score
+	W = fresh()
+	local here = roadStop(W, 1, 0, 2, 0)
+	local half = roadStop(W, 1, 0.5, 3, 0.5)
+	home, cands = homeOf(W)
+	eq(home.group, half)
+	eq(home.score, 3)
+	eq(candOf(cands, here).score, 2)
+	eq(home.straight, 1)
+end)
+
+test("test_pick_goes_on_until_a_road_is_found", function()
+	for _, n in ipairs({ 10, 30 }) do
+		local W = fresh()
+		for i = 1, n do W.noroad[roadStop(W, i, i * 10, 50, 1)] = true end
+		local linked = roadStop(W, 99, 4000, 1, 5000)
+		local home, cands, checked, capped = homeOf(W)
+		eq(home and home.group, linked, n .. " with no road before it")
+		eq(cands[1].group, linked, "the one the buses reach is looked at first")
+		eq(checked, 1, "those with no road are not looked at one by one")
+		eq(capped, false)
+		eq(cands[2].excluded, "noroad")
+		-- all of them are in the note's count when none is linked
+		W.noroad[linked] = true
+		local notes = pick.notes(pick.evaluate(100, fakeReader(W), {}))
+		eq(notes[1].key, "IWB_NO_ROAD")
+		eq(notes[1].values.n, n + 1)
 	end
 end)
 
+test("test_pick_cut_off_industry_one_search", function()
+	local W = fresh()
+	for i = 1, 300 do W.noroad[roadStop(W, i % 7 + 1, i * 10, 1 + i % 50, 1)] = true end
+	local home, cands, checked, capped = homeOf(W)
+	eq(home, nil)
+	eq(W.paths, 1, "one search for all of them")
+	eq(checked, 0, "none looked at by itself")
+	eq(capped, false)
+	eq(#cands, 300)
+	for _, c in ipairs(cands) do eq(c.excluded, "noroad") end
+	local notes = pick.notes(pick.evaluate(100, fakeReader(W), {}))
+	eq(notes[1].key, "IWB_NO_ROAD")
+	eq(notes[1].values.n, 300)
+	-- one with no node to look for was not in that search: not known to have
+	-- no road
+	local R = fakeReader(W)
+	local dark = roadStop(W, 1, 5000, 5, 1)
+	local nodes = R.stopNodes
+	R.stopNodes = function(g) if g == dark then return {} end return nodes(g) end
+	home = pick.homeStop(100, 120, R, W.res, {})
+	eq(home.group, dark)
+	eq(home.path, "unknown")
+	-- nor is anything asked when no stop has a node
+	W.paths = 0
+	R.stopNodes = function(g) return g == 120 and nodes(g) or {} end
+	pick.homeStop(100, 120, R, W.res, {})
+	eq(W.paths, 0)
+end)
+
+test("test_pick_many_unlinked_nearer", function()
+	-- also when the common search ends far away first, stops with no road
+	-- nearer than the best do not use up the limit
+	local W = fresh()
+	for i = 1, 100 do W.noroad[roadStop(W, 1, i * 8, 50, 1)] = true end
+	local far = roadStop(W, 2, 9000, 500, 12800)
+	local near = roadStop(W, 3, 900, 5, 1000)
+	W.first = function(stops)
+		for _, o in ipairs(stops) do if o.group == far then return o end end
+		return stops[1]
+	end
+	local home, cands, checked, capped = homeOf(W)
+	eq(home.group, near)
+	eq(capped, false)
+	eq(cands[1].group, far)
+	eq(cands[2].group, near)
+	eq(checked, 2)
+	eq(W.anyPaths, 3, "the last one tells that the rest has no road")
+	eq(cands[3].excluded, "noroad")
+end)
+
+test("test_pick_town_once_for_the_town", function()
+	-- 3 towns nearby with 30 stops each, all linked: to choose the town, one
+	-- stop of each is enough most of the time
+	for _, land in ipairs({ "shortest", "far first" }) do
+		local W = fresh()
+		local all = {}
+		for t = 1, 3 do
+			for i = 1, 30 do
+				local d = 600 + t * 150 + i * 12
+				local o = { town = t, n = 1 + (i * 37 + t * 11) % 90, road = d + (i * 53 + t * 29) % 200 }
+				o.g = roadStop(W, t, d, o.n, o.road)
+				all[#all + 1] = o
+			end
+		end
+		if land == "far first" then
+			W.first = function(stops)
+				table.sort(stops, function(a, b) return a.road < b.road end)
+				return stops[W.anyPaths == 1 and #stops or 1]
+			end
+		end
+		local near, want = nil, nil
+		for _, o in ipairs(all) do
+			if near == nil or o.road < near.road then near = o end
+		end
+		for _, o in ipairs(all) do
+			if o.town == near.town and (want == nil or o.n * want.road ^ 2 > want.n * o.road ^ 2) then want = o end
+		end
+		local home, cands, _, capped = homeOf(W)
+		eq(home.group, want.g, land)
+		eq(capped, false, land)
+		-- each search but the last ends at one stop that is looked at
+		truthy(W.anyPaths <= 5, land .. ": " .. W.anyPaths .. " searches for the town")
+	end
+end)
+
+test("test_pick_other_town_then_back", function()
+	-- a stop of the best town is passed over only while that town is the best:
+	-- town 1's nearer stop still counts once town 2 has taken the lead
+	for _, unread in ipairs({ false, 1, 0 }) do
+		local W = fresh()
+		W.anyUnread = unread
+		local a1 = roadStop(W, 1, 300, 5, 1000)
+		local b1 = roadStop(W, 2, 350, 5, 800)
+		local a2 = roadStop(W, 1, 400, 5, 500)
+		W.first = function(stops)
+			for _, g in ipairs({ a1, b1, a2 }) do
+				for _, o in ipairs(stops) do if o.group == g then return o end end
+			end
+		end
+		local home, cands, checked, capped = homeOf(W)
+		eq(home.group, a2, tostring(unread))
+		eq(home.town, 1)
+		eq(cands[1].group, a1)
+		eq(cands[2].group, b1)
+		eq(checked, 3)
+		eq(capped, false)
+	end
+	-- not read from the start on, one town: its other stops are for the second
+	-- step, however many (none past the limit of the first)
+	local W = fresh()
+	W.anyUnread = true
+	local gs = {}
+	for i = 1, 30 do gs[i] = roadStop(W, 1, 1000 + i, i == 15 and 900 or 1, 1100 + i) end
+	local far = roadStop(W, 2, 1015, 900, 900)
+	local home, cands, checked, capped = homeOf(W)
+	eq(home.group, far)
+	eq(cands[1].group, gs[1])
+	eq(cands[2].group, far, "the next one looked at is of the other town")
+	eq(checked, 2)
+	eq(capped, false)
+	for i = 2, 30 do eq(candOf(cands, gs[i]).excluded, "far") end
+end)
+
+test("test_pick_first_is_the_one_reached", function()
+	local W = fresh()
+	for i = 1, 5 do W.noroad[roadStop(W, 1, i * 10, 50, 1)] = true end
+	local a = roadStop(W, 2, 900, 5, 1000)
+	local b = roadStop(W, 3, 1000, 5, 1100)
+	W.first = function(stops) return stops[#stops] end
+	local home, cands = homeOf(W)
+	eq(cands[1].group, b)
+	eq(cands[1].road, 1100)
+	eq(home.group, a, "where it ends does not change the pick")
+	-- one past the reach of the best road is not looked at
+	W = fresh()
+	a = roadStop(W, 1, 100, 5, 150)
+	b = roadStop(W, 1, 5000, 5, 6000)
+	home, cands = homeOf(W)
+	eq(home.group, a)
+	eq(candOf(cands, b).excluded, "far")
+	eq(W.anyPaths, 1, "nor searched for")
+end)
+
+test("test_pick_reached_but_no_way_there", function()
+	local W = fresh()
+	for i = 1, 4 do W.nothere[roadStop(W, 1, i * 10, 50, i)] = true end
+	local cut = roadStop(W, 1, 60, 50, 1)
+	W.noroad[cut] = true
+	local ok = roadStop(W, 2, 900, 5, 1000)
+	local home, cands, checked, capped = homeOf(W)
+	eq(home.group, ok)
+	eq(cands[4].excluded, "noroad")
+	eq(cands[5].group, ok)
+	eq(candOf(cands, cut).excluded, "noroad")
+	eq(W.anyPaths, 6)
+	eq(checked, 5)
+	eq(capped, false)
+	-- the rest has no way either: known after one more search
+	W.noroad[ok] = true
+	W.paths, W.anyPaths = 0, 0
+	home, cands, checked = homeOf(W)
+	eq(home, nil)
+	eq(W.anyPaths, 5)
+	eq(checked, 4)
+	for _, c in ipairs(cands) do eq(c.excluded, "noroad") end
+	-- 20 at most
+	for _, n in ipairs({ 19, 25 }) do
+		W = fresh()
+		local gs = {}
+		for i = 1, n do
+			gs[i] = roadStop(W, 1, i * 10, 50, i)
+			W.nothere[gs[i]] = true
+		end
+		ok = roadStop(W, 2, 900, 5, 1000)
+		home, cands, checked, capped = homeOf(W)
+		eq(checked, 20)
+		eq(capped, n > 19)
+		eq(home.group, n > 19 and gs[21] or ok)
+		eq(home.path, n > 19 and "unknown" or "ok")
+		eq(home.excluded, nil)
+	end
+end)
+
+test("test_pick_reached_not_read", function()
+	-- the common search's answer not read: nearest first, 20 at most
+	for _, n in ipairs({ 17, 19, 20, 60 }) do
+		local W = fresh()
+		W.anyUnread = true
+		local gs = {}
+		for i = 1, n do
+			gs[i] = roadStop(W, 1, i * 10, 50, 1)
+			W.noroad[gs[i]] = true
+		end
+		local near = roadStop(W, 2, 4000, 1, 5000)
+		local crowd = roadStop(W, 2, 4100, 90, 5100)
+		roadStop(W, 3, 4050, 900, 5200)
+		local errors = {}
+		local home, cands, checked, capped = homeOf(W, errors)
+		eq(W.anyPaths, 1)
+		eq(home.group, n < 60 and crowd or gs[21])
+		if n < 20 then
+			eq(home.road, 5100)
+			eq(checked, n == 17 and 20 or 21)
+			eq(capped, n == 19, "the third of them is past the limit")
+			eq(#errors, 0)
+		else
+			-- none found within the limit: not told to have no road; the
+			-- nearest town of those not looked at, by the straight distance
+			eq(checked, 20)
+			eq(capped, true)
+			eq(home.town, n == 20 and 2 or 1)
+			eq(home.path, "unknown")
+			eq(home.road, nil)
+			eq(home.score, nil)
+			eq(home.excluded, nil)
+			eq(#errors, 1)
+			eq(candOf(cands, near).excluded, "notchecked")
+			local ev = pick.evaluate(100, fakeReader(W), {})
+			eq(ev.mode, "new")
+			eq(ev.capped, true)
+			for _, note in ipairs(pick.notes(ev)) do
+				truthy(note.key ~= "IWB_NO_ROAD" and note.key ~= "IWB_NO_ROAD_ONE", "no note of no road")
+			end
+		end
+	end
+	-- not read from the second or a later one on: what was found stays, the
+	-- rest nearest first, 20 in all
+	for k = 1, 3 do
+		local W = fresh()
+		W.anyUnread = k
+		local gs = {}
+		for i = 1, 30 do gs[i] = roadStop(W, i, 1000 + i, 5, 9000 - i) end
+		local home, cands, checked, capped = homeOf(W)
+		eq(W.anyPaths, k + 1)
+		eq(home.group, gs[30])
+		eq(cands[k + 1].group, gs[1])
+		eq(checked, 20)
+		eq(capped, true)
+	end
+	-- a road, but where it ends is not told: the same
+	local W = fresh()
+	W.noroad[roadStop(W, 1, 10, 50, 1)] = true
+	local ok = roadStop(W, 2, 900, 5, 1000)
+	for _, i in ipairs({ false, 0, 3, "x" }) do
+		local R = fakeReader(W)
+		R.findPathToAny = function() return true, i or nil end
+		local home, _, checked = pick.homeStop(100, 120, R, W.res, {})
+		eq(home.group, ok)
+		eq(checked, 2)
+	end
+end)
+
+test("test_pick_near_ones_all_long_detours", function()
+	local W = fresh()
+	for i = 1, 10 do roadStop(W, 1, 1000 + i, 500, 40000 + i) end
+	local over = roadStop(W, 2, 3000, 5, 3100)
+	eq(homeOf(W).group, over)
+end)
+
+test("test_pick_capped", function()
+	eq(pick.MAX_PATH_CHECKS, 20)
+	-- the towns: 20
+	local W = fresh()
+	local gs = {}
+	for i = 1, 25 do gs[i] = roadStop(W, i, i * 10, 5, 50000 - i) end
+	local home, cands, checked, capped = homeOf(W)
+	eq(checked, 20)
+	eq(capped, true)
+	eq(home.group, gs[25], "the shortest of those looked at")
+	for i = 1, 5 do
+		eq(candOf(cands, gs[i]).excluded, "notchecked")
+		eq(candOf(cands, gs[i]).road, nil)
+	end
+	-- the common search not read: the 20 nearest
+	W.anyUnread = true
+	home, cands, checked, capped = homeOf(W)
+	eq(checked, 20)
+	eq(capped, true)
+	eq(home.group, gs[20])
+	eq(cands[21].group, gs[21])
+	eq(cands[21].excluded, "notchecked")
+	-- 20 stops are within the limit, however many more have no road
+	W = fresh()
+	for i = 1, 20 do gs[i] = roadStop(W, i, i * 10, 5, 50000 - i) end
+	for i = 1, 100 do W.noroad[roadStop(W, 100 + i, i, 5, 1)] = true end
+	home, cands, checked, capped = homeOf(W)
+	eq(checked, 20)
+	eq(capped, false)
+	eq(home.group, gs[20])
+	eq(cands[21].excluded, "noroad")
+	-- the stops of the town: 20 of its own
+	W = fresh()
+	local first = roadStop(W, 1, 100, 1, 100)
+	for i = 1, 25 do gs[i] = roadStop(W, 1, 300 + i, 1000, 90000) end
+	home, cands, checked, capped = homeOf(W)
+	eq(home.group, first)
+	eq(checked, 21)
+	eq(capped, true)
+	eq(candOf(cands, gs[20]).road, 90000)
+	eq(candOf(cands, gs[21]).excluded, "notchecked")
+	-- told by the state command
+	local ext = loadExt(W)
+	local res = ext.commands.state.run({ industry = 100 }, probeCtx())
+	eq(res.capped, true)
+	eq(res.checked, 21)
+end)
+
+test("test_pick_road_shorter_than_straight", function()
+	-- the industry's stop lies on the town's side of its middle, from where
+	-- dist is measured
+	local W = fresh()
+	W.groups[120].x = 100
+	roadStop(W, 1, 480, 10, 440)
+	local short = roadStop(W, 2, 510, 10, 430)
+	local home = homeOf(W)
+	eq(home.group, short)
+	eq(home.dist, 510)
+	eq(home.straight, 410)
+	-- a big industry: far past any margin on dist
+	W = fresh()
+	W.groups[120].x = 400
+	roadStop(W, 1, 800, 10, 600)
+	short = roadStop(W, 2, 900, 10, 520)
+	eq(homeOf(W).group, short)
+	-- the industry's stop not read: from its middle, with a wider margin
+	W = fresh()
+	W.groups[120].x = nil
+	roadStop(W, 1, 800, 10, 600)
+	short = roadStop(W, 2, 850, 10, 590)
+	local errors = {}
+	home = homeOf(W, errors)
+	eq(home.group, short)
+	eq(home.straight, 850)
+	eq(#errors, 1)
+	truthy(errors[1]:match("the industry's stop has no place"))
+end)
+
+test("test_pick_road_unread", function()
+	-- some: a stop whose road is not read is not taken while one is read
+	local W = fresh()
+	local dark = roadStop(W, 1, 100, 500, 100)
+	local read = roadStop(W, 2, 3000, 1, 3500)
+	W.unknownPath[dark] = true
+	local home, cands = homeOf(W)
+	eq(home.group, read)
+	eq(candOf(cands, dark).road, nil)
+	eq(candOf(cands, dark).excluded, nil)
+	-- the length alone not read, both ways: the same
+	W.unknownPath[dark] = nil
+	W.unread[dark] = "both"
+	eq(homeOf(W).group, read)
+	-- all: the town of the nearest, its stop by residents over the straight
+	-- distance squared; no score
+	for _, how in ipairs({ "path", "length", "search" }) do
+		W = fresh()
+		local near = roadStop(W, 1, 1000, 10, 1)
+		local crowd = roadStop(W, 1, 1500, 100, 1)
+		local cut = roadStop(W, 1, 1200, 900, 1)
+		local other = roadStop(W, 2, 1100, 9999, 1)
+		for _, g in ipairs({ near, crowd, cut, other }) do
+			if how == "path" then W.unknownPath[g] = true elseif how == "length" then W.unread[g] = "both" end
+		end
+		if how == "search" then W.canFindPath = false else W.noroad[cut] = true end
+		local errors = {}
+		home, cands = homeOf(W, errors)
+		eq(home.group, how == "search" and cut or crowd, how)
+		eq(home.path, how == "length" and "ok" or "unknown", how)
+		eq(home.road, nil)
+		eq(home.score, nil)
+		eq(#errors, 1, "that it was picked another way is told")
+		truthy(errors[1]:match("no road's length read"))
+	end
+	-- there not read, no way back: out
+	W = fresh()
+	local out = roadStop(W, 1, 100, 500, 100)
+	W.unread[out], W.noback[out] = "there", true
+	read = roadStop(W, 2, 3000, 1, 3500)
+	home, cands = homeOf(W)
+	eq(home.group, read)
+	eq(candOf(cands, out).excluded, "noroad")
+	W.noback[read] = true
+	eq(homeOf(W), nil)
+	-- there not read: the length back
+	W = fresh()
+	local g = roadStop(W, 1, 100, 500, 150, 170)
+	W.unread[g] = "there"
+	eq(homeOf(W).road, 170)
+	-- back only not read: linked, the length there
+	W.unread[g] = "back"
+	eq(homeOf(W).road, 150)
+	W.unread[g] = nil
+	W.unknownBack[g] = true
+	home = homeOf(W)
+	eq(home.road, 150)
+	eq(home.path, "unknown")
+end)
+
+test("test_pick_no_straight_distance", function()
+	-- a stop whose place is not read: last, and not looked at once a road is found
+	local W = fresh()
+	local few = roadStop(W, 1, 100, 20, 120)
+	local many = roadStop(W, 1, 100, 900, 130)
+	W.groups[few].x, W.groups[many].x = nil, nil
+	local placed = roadStop(W, 1, 9000, 1, 9500)
+	local home, cands, checked = homeOf(W)
+	eq(home.group, placed)
+	eq(checked, 1)
+	eq(cands[2].group, many)
+	eq(cands[2].excluded, "notchecked")
+	eq(cands[2].dist, nil)
+	eq(cands[2].straight, nil)
+	eq(cands[3].group, few)
+	-- looked at, most residents first, when no other is linked; the first
+	-- with a road ends the search
+	W.noroad[placed] = true
+	home, cands, checked = homeOf(W)
+	eq(home.group, many)
+	eq(checked, 1)
+	eq(candOf(cands, placed).excluded, "noroad")
+	eq(candOf(cands, few).excluded, "notchecked")
+	-- no place read at all: by the road alone, every one looked at
+	local function noPlaces()
+		W = fresh()
+		W.industries[100].x, W.groups[120].x = nil, nil
+		roadStop(W, 1, 100, 500, 5000)
+		roadStop(W, 1, 100, 400, 6000)
+		few = roadStop(W, 2, 100, 5, 900)
+		many = roadStop(W, 2, 100, 80, 1000)
+	end
+	noPlaces()
+	local errors = {}
+	home, cands, checked = homeOf(W, errors)
+	eq(home.group, many)
+	eq(home.town, 2)
+	eq(checked, 4)
+	eq(home.score, 80 / (1000 * 1000))
+	eq(home.straight, nil)
+	eq(#errors, 1)
+	truthy(errors[1]:match("the industry's position not read"))
+	-- nor any road: the most residents, then the smaller group
+	noPlaces()
+	W.canFindPath = false
+	local first = W.stationGroup[W.townStations[1][1]]
+	eq(homeOf(W).group, first)
+	W.res[W.catch[W.townStations[1][2]][1]] = 500
+	eq(homeOf(W).group, first)
+end)
+
 test("test_pick_random_matches_brute_force", function()
-	-- The best by looking at every stop, in whole numbers (n1 * d2^2 against
-	-- n2 * d1^2), so that nothing of pick's own formula or sort is used.
-	local seed = 20261229
+	-- The answer by looking at every stop, in whole numbers, so that nothing
+	-- of pick's own formula, order or limits is used.
+	local seed = 20270101
 	local function rnd(n) -- 0 .. n - 1, the same on every Lua
 		seed = seed * 16807 % 2147483647
 		return seed % n
 	end
-	local seen = { found = 0, none = 0, capped = 0, skipped = 0, notNearest = 0, notMost = 0 }
+	-- another row of numbers for the common search (where it ends, whether it
+	-- is read, which ways are missing): none of it may change the answer
+	local seed2 = 7
+	local function rnd2(n)
+		seed2 = seed2 * 16807 % 2147483647
+		return seed2 % n
+	end
+	local seen = { found = 0, none = 0, blind = 0, saved = 0, notNearest = 0, notShortest = 0, notMost = 0, shorter = 0 }
 	for round = 1, 500 do
 		local W = fresh()
+		local ox, oy = rnd(1001) - 500, rnd(1001) - 500
+		W.groups[120].x, W.groups[120].y = ox, oy
+		W.anyUnread = rnd2(3) == 0 and rnd2(6)
+		W.first = function(stops) return stops[rnd2(#stops) + 1] end
 		local all = {}
-		local cut = ({ 0, 30, 95 })[rnd(3) + 1] -- how many of 100 stops have no road
-		for _ = 1, 1 + rnd(30) do
+		local cut = ({ 0, 30, 95 })[rnd(3) + 1] -- of 100 ways, how many are none
+		local dark = ({ 0, 20, 100 })[rnd(3) + 1] -- of 100 lengths, how many are not read
+		local spread = ({ 300, 6000 })[rnd(2) + 1]
+		for _ = 1, 1 + rnd(20) do
 			local x, y = rnd(8001) - 4000, rnd(8001) - 4000
 			local n = rnd(4) == 0 and 0 or 1 + rnd(300)
-			local d2 = x * x + y * y
-			local same = d2 == 0
-			for _, o in ipairs(all) do
-				-- ties have their own test
-				if n * o.d2 == o.n * d2 then same = true end
+			local d2 = (x - ox) * (x - ox) + (y - oy) * (y - oy)
+			local function road() return math.max(1, math.ceil(math.sqrt(d2)) - 100) + rnd(spread) end
+			local o = { n = n, d2 = d2, town = 1 + rnd(3), there = road(), back = road() }
+			o.g = roadStop(W, o.town, x, n, o.there, o.back)
+			W.groups[o.g].y = y
+			local linked = true
+			if rnd(100) < cut then
+				linked = false
+				if rnd(2) == 0 then W[rnd2(2) == 0 and "noroad" or "nothere"][o.g] = true else W.noback[o.g] = true end
 			end
-			if n == 0 or not same then
-				local g = stop(W, x, { n })
-				W.groups[g].y = y
-				local linked = rnd(100) >= cut
-				if not linked then W.noroad[g] = true end
-				if n > 0 then all[#all + 1] = { g = g, n = n, d2 = d2, linked = linked } end
+			o.road = o.there
+			if rnd(100) < dark then
+				local how = ({ "both", "both", "there", "back" })[rnd(4) + 1]
+				W.unread[o.g] = how
+				if how == "both" then o.road = nil elseif how == "there" then o.road = o.back end
 			end
+			if o.road and o.road * o.road < x * x + y * y then seen.shorter = seen.shorter + 1 end
+			if n > 0 and linked then all[#all + 1] = o end
 		end
-		local best, nearest, most = nil, nil, nil
-		for _, o in ipairs(all) do
-			if o.linked then
-				if not best or o.n * best.d2 > best.n * o.d2 then best = o end
-				if not nearest or o.d2 < nearest.d2 then nearest = o end
-				if not most or o.n > most.n then most = o end
+		local function best(list, better)
+			local b = nil
+			for _, o in ipairs(list) do
+				if b == nil or better(o, b) then b = o end
 			end
+			return b
 		end
-		-- how many unlinked ones are better: each takes one of the 10 checks
-		local better = 0
-		for _, o in ipairs(all) do
-			if not o.linked and (not best or o.n * best.d2 > best.n * o.d2) then better = better + 1 end
+		local function of(list, keep)
+			local out = {}
+			for _, o in ipairs(list) do
+				if keep(o) then out[#out + 1] = o end
+			end
+			return out
 		end
-		local want, checks = best and best.g, better + 1
-		if better >= 10 then
-			want, checks = nil, 10
-			if best then seen.capped = seen.capped + 1 end
-		elseif not best then
-			checks = better
-		end
-		local home, _, checked = homeOf(W)
-		eq(home and home.group, want, "round " .. round)
-		eq(checked, checks, "checks in round " .. round)
-		if want then
-			seen.found = seen.found + 1
-			if better > 0 then seen.skipped = seen.skipped + 1 end
-			if best ~= nearest then seen.notNearest = seen.notNearest + 1 end
-			if best ~= most then seen.notMost = seen.notMost + 1 end
+		local roads = of(all, function(o) return o.road ~= nil end)
+		local near = best(roads, function(a, b)
+			if a.road ~= b.road then return a.road < b.road end
+			if a.n ~= b.n then return a.n > b.n end
+			return a.g < b.g
+		end)
+		local want
+		if near then
+			want = best(of(roads, function(o) return o.town == near.town end), function(a, b)
+				local l, r = a.n * b.road * b.road, b.n * a.road * a.road
+				if l ~= r then return l > r end
+				if a.road ~= b.road then return a.road < b.road end
+				return a.g < b.g
+			end)
 		else
-			seen.none = seen.none + 1
+			local first = best(all, function(a, b)
+				if a.d2 ~= b.d2 then return a.d2 < b.d2 end
+				if a.n ~= b.n then return a.n > b.n end
+				return a.g < b.g
+			end)
+			want = first and best(of(all, function(o) return o.town == first.town end), function(a, b)
+				local l, r = a.n * b.d2, b.n * a.d2
+				if l ~= r then return l > r end
+				if a.d2 ~= b.d2 then return a.d2 < b.d2 end
+				return a.g < b.g
+			end)
+		end
+		local home, cands, checked, capped = homeOf(W)
+		eq(home and home.group, want and want.g, "round " .. round)
+		eq(home and home.road, want and want.road, "the road in round " .. round)
+		eq(capped, false)
+		if not want then seen.none = seen.none + 1
+		elseif not near then seen.blind = seen.blind + 1
+		else
+			seen.found = seen.found + 1
+			local straight = best(all, function(a, b) return a.d2 < b.d2 end)
+			local most = best(all, function(a, b) return a.n > b.n end)
+			if straight.town ~= want.town then seen.notNearest = seen.notNearest + 1 end
+			if near ~= want then seen.notShortest = seen.notShortest + 1 end
+			if most.town ~= want.town then seen.notMost = seen.notMost + 1 end
+			for _, c in ipairs(cands) do
+				if c.excluded == "far" then seen.saved = seen.saved + 1 end
+			end
 		end
 	end
 	-- the rounds did go through each case
 	for k, n in pairs(seen) do truthy(n >= 10, k .. " only " .. n .. " times") end
+end)
+
+test("test_pick_odd_values", function()
+	-- a read that gives nothing, or something else than asked, is no error
+	local loop = {}
+	loop[1], loop.x = loop, loop
+	local odd = { false, {}, loop, io.stdout, "x", 0 / 0, -1, math.huge }
+	local function world()
+		local W = fresh()
+		roadStop(W, 1, 100, 5, 120)
+		roadStop(W, 2, 300, 9, 320)
+		return W
+	end
+	for _, name in ipairs({ "findPath", "findPathToAny", "canFindPath", "stopNodes", "stopPos", "groupPos", "industryPos", "towns", "townStations",
+		"stationGroup", "groupStations", "stopKind", "takesBuses", "catchables", "personCapacity", "residentialType", "residents",
+		"name" }) do
+		for i = 0, #odd do
+			local v = odd[i] or nil
+			local R = fakeReader(world())
+			R[name] = function() return v, v, v end
+			pick.homeStop(100, 120, R, { }, {})
+			pick.evaluate(100, R, {})
+			R[name] = nil
+			pick.evaluate(100, R, {})
+		end
+	end
+	-- a length that is no length is a length not read
+	for i = 2, #odd do
+		local R = fakeReader(world())
+		R.findPath = function() return true, true, odd[i] end
+		local home = pick.evaluate(100, R, {}).homeStop
+		eq(home.road, nil)
+		eq(home.path, "ok")
+	end
 end)
 
 test("test_pick_skips_zero_residents", function()
@@ -694,7 +1426,7 @@ test("test_pick_skips_zero_residents", function()
 	eq(cands[2].score, nil)
 	eq(cands[3].group, shops)
 	eq(cands[3].excluded, "noresidents")
-	eq(W.paths, 2, "no path looked for to a stop with no residents")
+	eq(W.paths, 3, "no path looked for to a stop with no residents")
 end)
 
 test("test_pick_skips_noroad", function()
@@ -704,8 +1436,8 @@ test("test_pick_skips_noroad", function()
 	W.noroad[cut] = true
 	local home, cands = pick.homeStop(100, 120, fakeReader(W), W.res, {})
 	eq(home.group, ok)
-	eq(cands[1].excluded, "noroad")
-	-- the best score has no road: the second best, not the nearest
+	eq(candOf(cands, cut).excluded, "noroad")
+	-- the town's best score has no road: the second best, not the nearest
 	W = fresh()
 	local near = stop(W, 500, { 2 }) -- 8e-6
 	local second = stop(W, 1000, { 50 }) -- 50e-6
@@ -714,11 +1446,11 @@ test("test_pick_skips_noroad", function()
 	local checked
 	home, cands, checked = pick.homeStop(100, 120, fakeReader(W), W.res, {})
 	eq(home.group, second)
-	eq(checked, 2)
-	eq(cands[1].group, best)
-	eq(cands[1].excluded, "noroad")
-	eq(cands[3].group, near)
-	eq(cands[3].excluded, nil)
+	eq(checked, 3)
+	eq(cands[1].group, near)
+	eq(cands[1].excluded, nil)
+	eq(cands[2].group, best)
+	eq(cands[2].excluded, "noroad")
 end)
 
 test("test_pick_path_unknown_counts_as_connected", function()
@@ -736,50 +1468,6 @@ test("test_pick_path_unknown_counts_as_connected", function()
 	eq(home.group, g)
 	eq(home.path, "unknown")
 	eq(W.paths, 0)
-end)
-
-test("test_pick_checks_at_most_10", function()
-	local W = fresh()
-	local gs = {}
-	for i = 1, 12 do
-		gs[i] = stop(W, i * 100, { 5 })
-		W.noroad[gs[i]] = true
-	end
-	local home, cands, checked = pick.homeStop(100, 120, fakeReader(W), W.res, {})
-	eq(home, nil)
-	eq(checked, 10)
-	eq(W.paths, 20, "2 searches each for 10 candidates")
-	for i = 1, 10 do eq(cands[i].excluded, "noroad") end
-	eq(cands[11].excluded, "notchecked")
-	eq(cands[12].excluded, "notchecked")
-	-- the note says the 10 looked at, not "all"
-	local ev = pick.evaluate(100, fakeReader(W), {})
-	eq(ev.mode, "nostop")
-	local notes = pick.notes(ev)
-	eq(notes[1].key, "IWB_NO_ROAD")
-	eq(notes[1].values.n, 10)
-	-- the 10 are the best scores, not the nearest; an 11th that is linked is
-	-- not reached, and a stop with no residents keeps its own reason
-	W = fresh()
-	local empty = stop(W, 10, {})
-	local linked = stop(W, 100, { 1 }) -- 100e-6
-	local cut = {}
-	for i = 1, 10 do
-		cut[i] = stop(W, 1000 + i, { 200 + i }) -- 200e-6 and up
-		W.noroad[cut[i]] = true
-	end
-	home, cands, checked = pick.homeStop(100, 120, fakeReader(W), W.res, {})
-	eq(home, nil)
-	eq(checked, 10)
-	eq(cands[11].group, linked)
-	eq(cands[11].excluded, "notchecked")
-	eq(cands[12].group, empty)
-	eq(cands[12].excluded, "noresidents")
-	-- one of the 10 loses its residents: the 10th check reaches the linked one
-	W.res[W.catch[W.groups[cut[5]].stations[1]][1]] = 0
-	home, cands, checked = pick.homeStop(100, 120, fakeReader(W), W.res, {})
-	eq(home.group, linked)
-	eq(checked, 10)
 end)
 
 test("test_pick_excludes_industry_own_stop", function()
@@ -1235,31 +1923,6 @@ end)
 -- 11 the read port
 ------------------------------------------------------------------------
 
--- the probe's ctx, as remote_modext hands it (what the ext uses)
-local function probeCtx()
-	local ctx = { timeout = 20, sent = 0 }
-	function ctx.array(t) return t end
-	function ctx.appTime() return 0 end
-	function ctx.defer() return function(res, err) ctx.deferred = { res, err } end end
-	function ctx.sendCommand() ctx.sent = ctx.sent + 1 return false end
-	return ctx
-end
-
-local function loadExt(W)
-	package.loaded["hummer_industry_worker_bus::/remote_probe_ext.lua"] = nil
-	local ext = require("hummer_industry_worker_bus::/remote_probe_ext.lua")
-	local writes = {}
-	ext._test.env.getData = function(key) return saveData[key] end
-	ext._test.env.setData = function(key, value)
-		writes[#writes + 1] = key
-		saveData[key] = value
-		return true
-	end
-	ext._test.env.reader = function() return fakeReader(W) end
-	ext._test.env.camera = function() return nil end
-	return ext, writes
-end
-
 test("test_ext_state_without_dialog", function()
 	local W, g = basic()
 	local ext, writes = loadExt(W)
@@ -1274,6 +1937,8 @@ test("test_ext_state_without_dialog", function()
 	eq(res.candidates[1].group, g)
 	eq(res.candidates[1].residents, 15)
 	eq(res.candidates[1].score, 15 / (300 * 300))
+	eq(res.checked, 1)
+	eq(res.capped, false)
 	eq(res.busChoice.step, 3)
 	eq(res.busChoice.model, 12)
 	eq(res.industryStop.group, 120)
@@ -1291,6 +1956,47 @@ test("test_ext_state_without_dialog", function()
 	local r3, e3 = ext.commands.state.run({ town = 1 }, ctx)
 	eq(r3, nil)
 	truthy(e3:match("takes no argument"))
+end)
+
+test("test_state_road", function()
+	local W, other = basic()
+	W.groups[other].x = 600
+	W.groups[120].x = 50
+	local g = roadStop(W, 2, 250, 40, 260, 280)
+	local ext = loadExt(W)
+	local function state() return (ext.commands.state.run({ industry = 100 }, probeCtx())) end
+	local res = state()
+	local h = res.homeStop
+	eq(h.group, g)
+	eq(h.road, 260)
+	eq(h.town, 2)
+	eq(h.dist, 250, "from the industry's middle, as before")
+	eq(h.straight, 200, "from the industry's stop")
+	local c = res.candidates[1]
+	eq(c.group, g)
+	eq(c.road, 260)
+	eq(c.town, 2)
+	eq(c.straight, 200)
+	eq(c.score, 40 / (260 * 260))
+	eq(res.candidates[2].town, 1)
+	eq(res.candidates[2].score, nil, "another town's stop has no score")
+	-- the dialog's report: what it shows
+	local s = session.open(100, deps(W))
+	eq(session.report(s).road, 260)
+	eq(session.report(s).dist, 250)
+	-- a line that is there: its stop's road, the way back's when the one
+	-- there is not read
+	line(W, 50, { g, 120 }, { { models = { 11 }, purchase = 5 } })
+	h = state().homeStop
+	eq(h.fromLine, true)
+	eq(h.road, 260)
+	eq(h.straight, 200)
+	W.unread[g] = "there"
+	eq(state().homeStop.road, 280)
+	W.unread[g] = "both"
+	h = state().homeStop
+	eq(h.road, nil)
+	eq(h.dist, 250)
 end)
 
 test("test_ext_readonly_commands_listed", function()
@@ -1433,12 +2139,12 @@ test("the camera moves at open only, not after a press", function()
 end)
 
 ------------------------------------------------------------------------
--- review fixes
+-- the replace question, requests and answers that come late, the clock
 ------------------------------------------------------------------------
 
 -- base's DialogWindow calls onClose before a choice's onClick
 -- (dialog_react_util.tl 89-94): "置き換え" must still replace
-test("replace dialog: a click runs onClose first, and 置き換え still replaces (review H1)", function()
+test("replace dialog: a click runs onClose first, and 置き換え still replaces", function()
 	local REC = {}
 	_G.ug_require = function(name)
 		if name == "::/gui/menu/dialog_react_util.tl" then return { DialogWindow = REC } end
@@ -1491,7 +2197,7 @@ test("replace dialog: a click runs onClose first, and 置き換え still replace
 	_G.ug_require = nil
 end)
 
-test("bridge: a request an earlier Lua state ran is not run again (review M3)", function()
+test("bridge: a request an earlier Lua state ran is not run again", function()
 	package.loaded[P .. "bridge.lua"] = nil
 	local bridge = require(P .. "bridge.lua")
 	local proto = require(P .. "proto.lua")
@@ -1515,7 +2221,7 @@ test("bridge: a request an earlier Lua state ran is not run again (review M3)", 
 	eq(proto.stale({ wall = 1100 }, 1000), false)
 end)
 
-test("closing and opening again while the answer waits stays busy (review M4)", function()
+test("closing and opening again while the answer waits stays busy", function()
 	local W = basic()
 	local B = fakeBuilder(W, nil, true)
 	local d = deps(W, B)
@@ -1534,7 +2240,7 @@ test("closing and opening again while the answer waits stays busy (review M4)", 
 	session._reset()
 end)
 
-test("game_read.clockMs times on one clock (review M2)", function()
+test("game_read.clockMs times on one clock", function()
 	local now = 0
 	_G.api = { type = { Clock = { new = function()
 		local made = now
@@ -1552,7 +2258,7 @@ test("game_read.clockMs times on one clock (review M2)", function()
 end)
 
 ------------------------------------------------------------------------
--- the second review
+-- the map editor, a line just made, reads that fail
 ------------------------------------------------------------------------
 
 test("the map editor is asked of the game (R.isMapEditor), also by the state command", function()
@@ -1696,6 +2402,216 @@ test("findPath: an empty path is no way; true only when the last edge is seen to
 	eq(read.findPath(from, to), true)
 	_G.api = nil
 	package.loaded[P .. "game_read.lua"] = nil
+end)
+
+test("findPath: the road's length is the sum of its steps' lengths, nil when one is not read", function()
+	local from, to = { { entity = 1, index = 0 } }, { { entity = 9, index = 1 } }
+	local function edge(len) return { conns = { { entity = 8, index = 0 }, { entity = 9, index = 1 } }, geometry = { length = len } } end
+	local nets = { [40] = { edges = { edge(1000), edge(20.5) } }, [50] = { edges = { edge(3) } } }
+	local path = { { edgeId = { entity = 40, index = 1 } }, { { entity = 40, index = 0 }, true }, { edgeId = { entity = 50, index = 0 } } }
+	local read = stubPathApi(path, {})
+	_G.api.engine.getComponent = function(e, t) return t == 9 and nets[e] or nil end
+	local realPrint, logged = print, 0
+	print = function() logged = logged + 1 end
+	local ok, err = pcall(function()
+		local r, arrives, road = read.findPath(from, to)
+		eq(r, true)
+		eq(arrives, true)
+		eq(road, 1023.5)
+		-- its end not seen at to: the way is not known to be linked, but its
+		-- length is still told
+		r, arrives, road = read.findPath(from, { { entity = 7, index = 0 } })
+		eq(r, nil)
+		eq(arrives, false)
+		eq(road, 1023.5)
+		eq(logged, 0)
+		for _, bad in ipairs({ "x", 0 / 0, -1, math.huge, {} }) do
+			nets[40].edges[1].geometry.length = bad
+			r, arrives, road = read.findPath(from, to)
+			eq(r, true, "the way itself is read")
+			eq(road, nil)
+		end
+		nets[40].edges[1].geometry = nil
+		eq((select(3, read.findPath(from, to))), nil)
+		nets[40].edges[1] = nil
+		eq((select(3, read.findPath(from, to))), nil)
+		eq(logged, 1, "told once")
+	end)
+	print = realPrint
+	_G.api = nil
+	package.loaded[P .. "game_read.lua"] = nil
+	if not ok then error(err, 0) end
+end)
+
+test("findPathToAny: one search to every stop's nodes, and which stop it ends at", function()
+	local function node(e) return { entity = e, index = 0 } end
+	local from = { node(1) }
+	-- 3 stops of 32 nodes, the last one's last is where the path ends
+	local tos = { {}, {}, {} }
+	for i = 1, 3 do
+		for k = 1, 32 do tos[i][k] = node(1000 * i + k) end
+	end
+	local path = { { edgeId = { entity = 50, index = 0 } } }
+	local read = stubPathApi(path, { [50] = { node(8), node(3032) } })
+	local asked, calls = nil, 0
+	_G.api.engine.util.pathfinding.findPathNodeToNode = function(_, to)
+		asked, calls = #to, calls + 1
+		return path
+	end
+	local linked, i = read.findPathToAny(from, tos)
+	eq(linked, true)
+	eq(i, 3)
+	eq(calls, 1)
+	eq(asked, 96, "no stop is left out for the number of nodes")
+	-- either end of the last edge
+	read = stubPathApi(path, { [50] = { node(2001), node(8) } })
+	eq((select(2, read.findPathToAny(from, tos))), 2)
+	-- the end elsewhere, or not read: a way, not known where to
+	read = stubPathApi(path, { [50] = { node(8), node(7) } })
+	linked, i = read.findPathToAny(from, tos)
+	eq(linked, true)
+	eq(i, nil)
+	read = stubPathApi(path, {})
+	linked, i = read.findPathToAny(from, tos)
+	eq(linked, true)
+	eq(i, nil)
+	-- no way; no node to ask for; the call fails
+	read = stubPathApi({}, {})
+	eq(read.findPathToAny(from, tos), false)
+	read = stubPathApi(nil, {})
+	eq(read.findPathToAny(from, tos), false)
+	eq(read.findPathToAny(from, {}), nil)
+	eq(read.findPathToAny(from, { {}, {} }), nil)
+	eq(read.findPathToAny({}, tos), nil)
+	eq(read.findPathToAny(nil, nil), nil)
+	local realPrint = print
+	print = function() end
+	_G.api.engine.util.pathfinding.findPathNodeToNode = function() error("no") end
+	local ok, r = pcall(read.findPathToAny, from, tos)
+	print = realPrint
+	eq(ok, true)
+	eq(r, nil)
+	_G.api = nil
+	package.loaded[P .. "game_read.lua"] = nil
+end)
+
+-- an api whose components are gone at the next read, as in the game after many
+-- of them: what was read out of one before (a list, a node's id) then gives
+-- other values, with no error. comps[type][entity] = the component.
+local function goneApi(comps, path)
+	local now, api = 0, nil
+	local function wrap(v, at)
+		if type(v) ~= "table" then return v end
+		local u = newproxy(true)
+		local mt = getmetatable(u)
+		mt.__index = function(_, k)
+			local x = v[k]
+			if at ~= now and type(x) == "number" then return 0 end
+			if at ~= now and type(x) == "boolean" then return nil end
+			return wrap(x, at)
+		end
+		mt.__len = function() return #v end
+		return u
+	end
+	local function read(v)
+		now = now + 1
+		return wrap(v, now)
+	end
+	api = {
+		type = { enum = { TransportMode = { BUS = 3 } },
+			ComponentType = { STATION = "STATION", STATION_GROUP = "STATION_GROUP", TRANSPORT_NETWORK = "TRANSPORT_NETWORK", LINE = "LINE" },
+			NodeId = { new = function(e, i)
+				if type(e) ~= "number" or type(i) ~= "number" then error("NodeId.new: no number") end
+				return { entity = e, index = i }
+			end } },
+		engine = {
+			getComponent = function(e, t) return read(comps[t] and comps[t][e]) end,
+			system = { stationGroupSystem = { getCarriers = function() return read({ {}, { 3 } }) end } },
+			util = { pathfinding = { findPathNodeToNode = function() return read(path) end } },
+		},
+	}
+	_G.api = api
+	package.loaded[P .. "game_read.lua"] = nil
+	return require(P .. "game_read.lua")
+end
+
+local function withGoneApi(comps, path, fn)
+	local realPrint, logged = print, 0
+	print = function() logged = logged + 1 end
+	local ok, err = pcall(function() fn(goneApi(comps, path), function() return logged end) end)
+	print = realPrint
+	_G.api = nil
+	package.loaded[P .. "game_read.lua"] = nil
+	if not ok then error(err, 0) end
+end
+
+test("stopNodes: the nodes are copies, not what the component holds", function()
+	local comps = { STATION_GROUP = { [120] = { stations = { 110, 111 } } },
+		STATION = { [110] = { terminals = { { vehicleNodeId = { entity = 50, index = 4 } }, {}, { vehicleNodeId = { entity = 50, index = 5 } } } },
+			[111] = { terminals = { { vehicleNodeId = { entity = 51, index = 0 } } } } } }
+	withGoneApi(comps, nil, function(read, logged)
+		local nodes = read.stopNodes(120)
+		for _ = 1, 3 do read.comp(110, "STATION") end
+		eq(#nodes, 3)
+		eq(read.nodeKey(nodes[1]), "50.4")
+		eq(read.nodeKey(nodes[2]), "50.5")
+		eq(read.nodeKey(nodes[3]), "51.0")
+		eq(logged(), 0, "a terminal with no node is nothing to tell")
+		-- one whose entity or index is not read is left out
+		for _, bad in ipairs({ {}, { entity = 50 }, { index = 1 }, { entity = "x", index = {} } }) do
+			comps.STATION[110].terminals[1].vehicleNodeId = bad
+			nodes = read.stopNodes(120)
+			eq(#nodes, 2)
+			eq(read.nodeKey(nodes[1]), "50.5")
+		end
+		-- no way to copy: not read, never handed on as they are
+		for _, how in ipairs({ "new", "NodeId" }) do
+			if how == "new" then api.type.NodeId = {} else api.type.NodeId = nil end
+			eq(#read.stopNodes(120), 0)
+		end
+		eq(logged(), 1, "told once")
+	end)
+end)
+
+test("no value of a component is kept over another read (a line's stops, terminals, a path's steps)", function()
+	local function node(e, i) return { entity = e, index = i } end
+	local function edge(len, a, b) return { conns = { a, b }, geometry = { length = len } } end
+	local function area(x, y) return { position = { x = x, y = y, z = 1 } } end
+	local comps = {
+		LINE = { [7] = { stops = { { stationGroup = 120, station = 0 }, { stationGroup = 121, station = 1 }, { stationGroup = 120, station = 1 } } } },
+		STATION_GROUP = { [120] = { stations = { 110, 111 } }, [121] = { stations = { 112, 113 } } },
+		STATION = {
+			[110] = { catchmentAreas = { area(1, 2) }, terminals = { { passengersLoad = true }, { passengersUnload = true }, { passengersLoad = false } } },
+			[111] = { catchmentAreas = { area(3, 4) }, terminals = { { passengersLoad = true } } },
+			[112] = { catchmentAreas = { area(5, 6) } }, [113] = { catchmentAreas = { area(7, 8) } } },
+		TRANSPORT_NETWORK = { [40] = { edges = { edge(10, node(1, 0), node(2, 0)), edge(5, node(2, 0), node(3, 0)) } },
+			[50] = { edges = { edge(2.5, node(3, 0), node(9, 1)) } } },
+	}
+	local path = { { edgeId = node(40, 0) }, { node(40, 1), true }, { edgeId = node(50, 0) } }
+	withGoneApi(comps, path, function(read, logged)
+		local pts, missing = read.lineStopPoints(7)
+		eq(missing, 0)
+		eq(#pts, 3)
+		eq(pts[1].x, 1)
+		eq(pts[2].x, 7)
+		eq(pts[3].y, 4)
+		local st = read.groupTerminals(120)
+		eq(#st[1], 3)
+		eq(st[1][1].passengers, true)
+		eq(st[1][2].passengers, true)
+		eq(st[1][3].passengers, false)
+		eq(st[1][2].modes[3], true)
+		eq(st[2][1].passengers, true)
+		local linked, arrives, road = read.findPath({ node(1, 0) }, { node(9, 1) })
+		eq(linked, true)
+		eq(arrives, true)
+		eq(road, 17.5)
+		local i
+		linked, i = read.findPathToAny({ node(1, 0) }, { { node(8, 0) }, { node(9, 1) } })
+		eq(linked, true)
+		eq(i, 2)
+		eq(logged(), 0)
+	end)
 end)
 
 test("the path's ends are kept on the home stop (arrives) and in the state command", function()
@@ -1894,7 +2810,7 @@ test("game_build: the answers are read as BHP reads them (entities[1][1], result
 	package.loaded[P .. "game_read.lua"] = nil
 end)
 
-test("IWB-1 regression: pick's guarded reads give the read's values, not pcall's true", function()
+test("pick's guarded reads give the read's values, not pcall's true", function()
 	-- the industry's stop is found (it was nil, "nocon" with the game's
 	-- table.unpack: constructionOf answered true)
 	local W, g = basic()
@@ -1904,7 +2820,7 @@ test("IWB-1 regression: pick's guarded reads give the read's values, not pcall's
 	eq(ev.homeStop.group, g)
 end)
 
-test("IWB-1 regression: guard.call and guard.wrap keep the values and their count, nils included", function()
+test("guard.call and guard.wrap keep the values and their count, nils included", function()
 	local guard = require(P .. "guard.lua")
 	local emitted = 0
 	local emit = guard.env.emit
@@ -1941,7 +2857,7 @@ test("IWB-1 regression: guard.call and guard.wrap keep the values and their coun
 end)
 
 ------------------------------------------------------------------------
--- E-20261208-iwb-second: IWB-C, IWB-D, the mark, the singular note
+-- the dialog drawn: its buttons, open after close, the mark, the singular note
 ------------------------------------------------------------------------
 
 -- the dialog.lua module on a fake builtin and react: each widget is its
@@ -1963,7 +2879,7 @@ local function fakeDialog()
 	-- the node refs: the body's useRef (the ComboBox), the wrapper's useRef
 	-- (put on the builtin.Window), the body's useSelfRef (the content); get()
 	-- gives F.node[ref] (nil: not attached). F.selfAsked counts useSelfRef by
-	-- the recipe drawing (the wrapper's read 0 in the game, IWB-2)
+	-- the recipe drawing (the wrapper's read 0 in the game)
 	F.node = {}
 	F.selfAsked = {}
 	local function fakeRef(name)
@@ -2078,7 +2994,7 @@ local function useWorld(F, W, B)
 	return F.module.deps
 end
 
-test("IWB-C: a line's dialog shows バスを追加 and 置き換え, a new one 路線を作る only", function()
+test("a line's dialog shows バスを追加 and 置き換え, a new one 路線を作る only", function()
 	local W = basic()
 	local s = session.open(100, deps(W))
 	eq(s.ev.mode, "new")
@@ -2108,7 +3024,7 @@ test("IWB-C: a line's dialog shows バスを追加 and 置き換え, a new one �
 	eq(#session.buttonRow(nil), 0)
 end)
 
-test("IWB-C: the dialog's body draws the line's two buttons (dialog.lua)", function()
+test("the dialog's body draws the line's two buttons (dialog.lua)", function()
 	local F = fakeDialog()
 	local ok, err = pcall(function()
 		local W = basic()
@@ -2128,7 +3044,7 @@ test("IWB-C: the dialog's body draws the line's two buttons (dialog.lua)", funct
 	if not ok then error(err, 0) end
 end)
 
-test("IWB-D: open after close does not call old() on the closed body's state", function()
+test("open after close does not call old() on the closed body's state", function()
 	local F = fakeDialog()
 	local ok, err = pcall(function()
 		local W = basic()
@@ -2159,7 +3075,7 @@ test("IWB-D: open after close does not call old() on the closed body's state", f
 	if not ok then error(err, 0) end
 end)
 
-test("no table literal with calls is handed to ipairs in the mod's Lua (IWB-C)", function()
+test("no table literal with calls is handed to ipairs in the mod's Lua", function()
 	local p = assert(io.popen("find '" .. root .. "/content' -name '*.lua'"))
 	local bad = {}
 	for path in p:lines() do
@@ -2423,7 +3339,7 @@ test("IWB_NO_ROAD: one stop has its own (singular) text", function()
 end)
 
 ------------------------------------------------------------------------
--- 2026-12-08 test play: the stop tab (問 2 = A) and after "路線を作る" (問 1 = A)
+-- the section in the stop tab, and what follows "路線を作る"
 ------------------------------------------------------------------------
 
 test("test_stop_section_shown_for_industry_stop", function()
@@ -2892,7 +3808,7 @@ test("the stop card draws the section for the industry's stop only, after its jo
 	if not ok then error(err, 0) end
 end)
 
-test("D-20261208-05: no 足す or 置く in the texts (with 置か・置け・置こ・足さ・足せ)", function()
+test("no 足す or 置く in the texts (with 置か・置け・置こ・足さ・足せ)", function()
 	local f = assert(io.open(root .. "/strings.json"))
 	local js = f:read("*a")
 	f:close()
@@ -2963,7 +3879,7 @@ test("game_read: the stop's construction, its subconstructions, an industry", fu
 end)
 
 ------------------------------------------------------------------------
--- 2026-12-09 test play: the dialog's width follows its content (440-600),
+-- the dialog's width follows its content (440-600),
 -- the ComboBox has a widest size, the title without the industry, and the
 -- read port's layout
 ------------------------------------------------------------------------
@@ -3061,6 +3977,42 @@ test("the title is the mod's name only; the industry is the body's first line (j
 	if not ok then error(err, 0) end
 end)
 
+test("test_dialog_shows_road", function()
+	local F = fakeDialog()
+	local savedT = _G._
+	_G._ = function(k) return k == "IWB_STOP" and "{n} residents, {d} m" or k end
+	local ok, err = pcall(function()
+		local W = fresh()
+		onSale(W, { { id = 11, name = "Bus A", capacity = 30, from = 1940, noise = 40 } })
+		local g = roadStop(W, 1, 1234, 15, 2706, 2944)
+		useWorld(F, W)
+		local function shown()
+			F.module.open(F.gameCtx, 100)
+			for _, row in ipairs(F.render().children) do
+				local t = row.layout and row.layout.children[1].text
+				if t and t:match("residents") then return t end
+			end
+		end
+		eq(shown(), "15 residents, 2710 m")
+		W.unread[g] = "there"
+		eq(shown(), "15 residents, 2940 m")
+		-- not read either way: the straight distance
+		W.unread[g] = "both"
+		eq(shown(), "15 residents, 1230 m")
+		-- a line that is there
+		line(W, 50, { g, 120 }, { { models = { 11 }, purchase = 5 } })
+		eq(shown(), "15 residents, 1230 m")
+		W.unread[g] = "there"
+		eq(shown(), "15 residents, 2940 m")
+		W.unread[g] = nil
+		eq(shown(), "15 residents, 2710 m")
+		eq(session.current().ev.mode, "existing")
+	end)
+	_G._ = savedT
+	F.done()
+	if not ok then error(err, 0) end
+end)
+
 test("the ComboBox carries the body's node ref (the read port's layout)", function()
 	local F = fakeDialog()
 	local ok, err = pcall(function()
@@ -3105,7 +4057,7 @@ test("layout.report: fractions times the viewport, the ComboBox inside or over",
 	eq(r.visible.x0, 2048)
 	eq(r.visible.x1, 3328, "the window's right edge less its margin x 2")
 	eq(r.visible.w, 1280)
-	eq(r.windowSizeRaw.x, 0.25, "byId.getSize handed on as the game gave it (unit not known, IWB-2)")
+	eq(r.windowSizeRaw.x, 0.25, "byId.getSize handed on as the game gave it (unit not known)")
 	eq(r.insideOf, "visible")
 	eq(r.bus.x1, 0.7 * 4096)
 	eq(r.busInside, true)
@@ -3245,7 +4197,7 @@ test("test_ext_state_passes_the_layout", function()
 	truthy(proto.COMMANDS.state.description:find("layout", 1, true), "the command's description names it")
 end)
 
-test("the layout after review: an open over an open drops the old nodes, an expired ref is not read, a move writes nothing", function()
+test("the layout: an open over an open drops the old nodes, an expired ref is not read, a move writes nothing", function()
 	local F = dialogWith(basic())
 	local ok, err = pcall(function()
 		local bridge = require(P .. "bridge.lua")
@@ -3324,13 +4276,13 @@ test("the layout without a ComboBox (no stop): bus missing, no verdict", functio
 end)
 
 ------------------------------------------------------------------------
--- IWB-2 (E-20261209-iwb-width): the window's rect came as 0 at all four
--- corners (the wrapper recipe's useSelfRef), went into the verdict, and
+-- the window's rect once came as 0 at all four corners in the game
+-- (the wrapper recipe's useSelfRef), went into the verdict, and
 -- busInside was false in every case; byId.getSize was about twice the
 -- drawn width
 ------------------------------------------------------------------------
 
-test("IWB-2: a rect with no area is missing (and zero), never in the verdict", function()
+test("a rect with no area is missing (and zero), never in the verdict", function()
 	local layout = require(P .. "layout.lua")
 	-- the game's read: the window all 0, the ComboBox read right
 	local r = layout.report({ viewport = { w = 5120, h = 2160 }, window = { x0 = 0, y0 = 0, x1 = 0, y1 = 0 },
@@ -3349,7 +4301,7 @@ test("IWB-2: a rect with no area is missing (and zero), never in the verdict", f
 	eq(select(2, layout.rect({ x0 = 1, y0 = 9, x1 = 5, y1 = 9 })), "zero")
 	eq(select(2, layout.rect(nil)), "unread")
 	-- the content when the window is 0: no scale, no visible dialog, no
-	-- verdict (the content is no measure of the dialog's inside, IWB-2)
+	-- verdict (the content is no measure of the dialog's inside)
 	r = layout.report({ viewport = { w = 5120, h = 2160 }, window = { x0 = 0, y0 = 0, x1 = 0, y1 = 0 },
 		content = { x0 = 2000, y0 = 600, x1 = 2860, y1 = 1100 }, bus = { x0 = 2300, y0 = 700, x1 = 2900, y1 = 760 } })
 	eq(r.insideOf, nil)
@@ -3380,7 +4332,7 @@ test("IWB-2: a rect with no area is missing (and zero), never in the verdict", f
 	eq(layout.same(a, b), false, "0 and unread are told apart")
 end)
 
-test("IWB-2: nil and userdata in any part give no error and no verdict", function()
+test("nil and userdata in any part give no error and no verdict", function()
 	local layout = require(P .. "layout.lua")
 	local ud = newproxy and newproxy(true) or io.stdout
 	for _, raw in ipairs({ ud, false, 7, "x", { window = ud, content = ud, bus = ud, viewport = ud, windowSizeRaw = ud },
@@ -3398,7 +4350,7 @@ test("IWB-2: nil and userdata in any part give no error and no verdict", functio
 	end
 end)
 
-test("IWB-2: the window's ref is on the builtin.Window, the content's is the body's useSelfRef", function()
+test("the window's ref is on the builtin.Window, the content's is the body's useSelfRef", function()
 	local F = fakeDialog()
 	local ok, err = pcall(function()
 		useWorld(F, basic())
@@ -3420,7 +4372,7 @@ test("IWB-2: the window's ref is on the builtin.Window, the content's is the bod
 	if not ok then error(err, 0) end
 end)
 
-test("IWB-2: the game's 0 window on the poll: missing; the verdict against the content only", function()
+test("the game's 0 window on the poll: missing; the verdict against the content only", function()
 	local F = dialogWith(basic())
 	local ok, err = pcall(function()
 		local bridge = require(P .. "bridge.lua")
@@ -3478,7 +4430,7 @@ test("IWB-2: the game's 0 window on the poll: missing; the verdict against the c
 end)
 
 ------------------------------------------------------------------------
--- IWB-2, E-20261209-iwb-layout [計測]: the content is as wide as its
+-- measured in the game: the content is as wide as its
 -- widest child, not as the dialog (SMALL font: content.x1 = bus.x1, so a
 -- verdict against it was always "inside"); judged against the window's rect
 -- less its right margin instead
@@ -3505,7 +4457,7 @@ local function iwbLayoutRaw(c, busX0, busX1)
 end
 local function near(a, b, tol) return type(a) == "number" and math.abs(a - b) <= (tol or 1e-6) end
 
-test("IWB-2: E-20261209-iwb-layout's four cases (8 reads): all inside, judged against the drawn dialog", function()
+test("the four cases measured in the game (8 reads): all inside, judged against the drawn dialog", function()
 	local layout = require(P .. "layout.lua")
 	for _, c in ipairs(IWB_LAYOUT_CASES) do
 		for i, b in ipairs(c.bus) do
@@ -3527,7 +4479,7 @@ test("IWB-2: E-20261209-iwb-layout's four cases (8 reads): all inside, judged ag
 	end
 end)
 
-test("IWB-2: a ComboBox run past the drawn dialog is over, though the content follows it (SMALL)", function()
+test("a ComboBox run past the drawn dialog is over, though the content follows it (SMALL)", function()
 	local layout = require(P .. "layout.lua")
 	local c = IWB_LAYOUT_CASES[1]
 	-- the inside's right edge: 4130 - 16 = 4114. Just inside, then past by
@@ -3548,7 +4500,7 @@ test("IWB-2: a ComboBox run past the drawn dialog is over, though the content fo
 	eq(r.busInside, false)
 end)
 
-test("IWB-2: the margin and padding are the stylesheet's (sizes.lua, one place); an odd scale gives no verdict", function()
+test("the margin and padding are the stylesheet's (sizes.lua, one place); an odd scale gives no verdict", function()
 	local layout = require(P .. "layout.lua")
 	local sizes = require(P .. "sizes.lua")
 	local rules = cssRules()
@@ -3663,7 +4615,7 @@ test("the replace confirmation's title is the dialog's title (no industry)", fun
 end)
 
 ------------------------------------------------------------------------
--- a depot far from the line (spec 15.5)
+-- a depot far from the line
 ------------------------------------------------------------------------
 
 -- basic() with the game's depot 900 so far (m) from the town's stop, on
@@ -4164,6 +5116,12 @@ test("game_read: where the depot and a line's stops are", function()
 		eq(missing, 2, "a station with no place, a stop with no station")
 		eq(asked, false, "the engine is not asked about no station")
 		eq(#read.lineStopPoints(5), 0)
+		-- a group's place as its stations': the first that has one
+		eq((read.stopPos(20)), 0)
+		eq((read.stopPos(21)), 1, "the station's box")
+		eq((read.stopPos(22)), 7, "its construction's place")
+		eq((read.stopPos(23)), nil)
+		eq((read.stopPos(5)), nil)
 		-- a build without the call: the depot's own box, no error
 		_G.api.engine.system.streetConnectorSystem.getConstructionEntityForDepot = nil
 		eq((read.depotCenter(910)), 70)
@@ -4271,7 +5229,7 @@ test("the far depot's texts, ja and en", function()
 	eq(text.format("「{depot}」{km}", { depot = "50% {km}", km = "2.0" }), "「50% {km}」2.0")
 end)
 
-test("IWB-1: no ranged unpack call is left in the mod's Lua", function()
+test("no ranged unpack call is left in the mod's Lua", function()
 	local p = assert(io.popen("find '" .. root .. "/content' -name '*.lua'"))
 	local files = {}
 	for line in p:lines() do files[#files + 1] = line end
@@ -4291,7 +5249,7 @@ test("IWB-1: no ranged unpack call is left in the mod's Lua", function()
 	eq(#bad, 0, "ranged unpack at " .. table.concat(bad, ", "))
 end)
 
-test("the whole run passes with the game's table.unpack (IWB-1)", function()
+test("the whole run passes with the game's table.unpack", function()
 	if TF3_UNPACK then return end
 	local function sh(s) return "'" .. tostring(s):gsub("'", "'\\''") .. "'" end
 	local lua = arg[-1] or "luajit"

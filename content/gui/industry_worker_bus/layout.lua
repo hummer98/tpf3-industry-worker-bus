@@ -1,34 +1,34 @@
 -- Industry Worker Bus: the dialog's laid-out sizes for the e2e (the read
--- port's layout, spec 11). Pure Lua: dialog.lua reads the game (node refs'
--- getPosition, api.gui.byId.getSize, the viewport) on the main thread and
--- hands the raw numbers here; this makes them screen px and says whether
--- the ComboBox stays inside the dialog (the user's test play 2026-12-09:
--- a long bus name ran it past the dialog's right edge).
+-- port's layout). Pure Lua: dialog.lua reads the game (node refs' getPosition,
+-- api.gui.byId.getSize, the viewport) on the main thread and hands the raw
+-- numbers here; this makes them screen px and says whether the ComboBox stays
+-- inside the dialog (seen in the game: a long bus name ran it past the
+-- dialog's right edge).
 --
--- Units: getPosition gave screen px in the kb's spikes but fractions in a
--- minimap mod's and one spike's reports (tf3_kb clip_zoom_e2e_20261201.md
--- g3_9) [計測, 食い違い]; so rect corners all within -0.5..1.5 count as
--- fractions and are taken times the viewport, as BHP's geometry.rectUnit
--- does. The unit used is in the report, so a wrong guess shows.
+-- Units: getPosition gave screen px in some measurements but fractions in
+-- others, a minimap mod's among them [計測, 食い違い]; so rect corners all within
+-- -0.5..1.5 count as fractions and are taken times the viewport, as BHP's
+-- geometry.rectUnit does. The unit used is in the report, so a wrong guess
+-- shows.
 --
 -- A rectangle with no area (all four corners 0 came from the wrapper
--- recipe's useSelfRef, IWB-2 [計測 E-20261209-iwb-width]) is not a size:
+-- recipe's useSelfRef [計測]) is not a size:
 -- it goes to missing (and zero), never into the verdict.
 --
 -- byId.getSize of the dialog's id is not made px: it is the window's rect
--- (below) as a fraction of the viewport in all four cases of
--- E-20261209-iwb-layout [計測]. It is handed on raw (windowSizeRaw) for the
--- kb, judged on nothing.
+-- (below) as a fraction of the viewport in all four cases measured (ja and en,
+-- the font SMALL and LARGE) [計測]. It is handed on raw (windowSizeRaw) for the
+-- record, judged on nothing.
 --
 -- The verdict is judged against the dialog as drawn (visible), cut from the
 -- window's rect. A node ref on the builtin.Window gave the rect with the
--- window's margin [計測 E-20261209-iwb-layout]: x0 the drawn left edge, x1
--- the drawn right edge plus the right margin (495 UI px, 990 screen px at
--- UI scale 2). The content (the body recipe's own node) is not the
--- dialog's inside: it is as wide as the content's widest child, not as
--- wide as the window's minSize made the dialog, so with the ComboBox the
--- widest child its right edge was the ComboBox's and the verdict always
--- "inside" (IWB-2, SMALL font). It is kept in the report as a record.
+-- window's margin [計測]: x0 the drawn left edge, x1 the drawn right edge plus
+-- the right margin (495 UI px, 990 screen px at UI scale 2). The content (the
+-- body recipe's own node) is not the dialog's inside: it is as wide as the
+-- content's widest child, not as wide as the window's minSize made the dialog,
+-- so with the ComboBox the widest child its right edge was the ComboBox's and
+-- the verdict always "inside" (SMALL font). It is kept in the report as a
+-- record.
 --
 -- The UI scale (screen px per UI px) is read as BHP reads it (e2e_bridge
 -- uiScale, geometry.chartFit): a measured length over the UI px the CSS

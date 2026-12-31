@@ -1,7 +1,7 @@
 -- Industry Worker Bus: commands for the remote probe (hummer_remote_probe),
--- the read port of spec 11. Only the remote probe requires
--- this file (as hummer_industry_worker_bus::/remote_probe_ext.lua); without
--- it nothing here runs, and loading it makes no globals and does nothing.
+-- the read port. Only the remote probe requires this file (as
+-- hummer_industry_worker_bus::/remote_probe_ext.lua); without it nothing here
+-- runs, and loading it makes no globals and does nothing.
 --
 --   tf3ctl.py --owner <name> mod hummer_industry_worker_bus state '{"industry": 15769}' --read-only
 --   tf3ctl.py --owner <name> mod hummer_industry_worker_bus state '{"group": 15782}' --read-only
@@ -57,7 +57,7 @@ local env = {
 		return api.cmd.makeScriptingSendEventCmd("", MOD, TICK_EVENT, {})
 	end,
 	reader = function() return require(P .. "game_read.lua") end,
-	-- the camera now (spec 9 view.camera: read after the move): { x, y } or nil
+	-- the camera now (view.camera: read after the move): { x, y } or nil
 	camera = function()
 		local ok, v = pcall(function() return api.gui.camera.getCameraData() end)
 		if not ok or v == nil then return nil end
@@ -109,6 +109,7 @@ local function stateOf(ctx, ev, rep, saved)
 	local h = ev.homeStop
 	if h then
 		out.homeStop = { group = h.group, name = h.name, residents = h.residents, dist = h.dist,
+			road = h.road, straight = h.straight, town = h.town, score = h.score,
 			path = h.path or (h.fromLine and "line" or nil), pos = h.x and { x = h.x, y = h.y, z = h.z } or nil,
 			fromLine = h.fromLine == true,
 			arrives = h.arrives and { there = h.arrives.there, back = h.arrives.back } or nil }
@@ -116,11 +117,12 @@ local function stateOf(ctx, ev, rep, saved)
 	if ev.candidates then
 		local cs = {}
 		for _, c in ipairs(ev.candidates) do
-			cs[#cs + 1] = { group = c.group, name = c.name, dist = c.dist, residents = c.residents, score = c.score,
-				excluded = c.excluded }
+			cs[#cs + 1] = { group = c.group, town = c.town, name = c.name, dist = c.dist, straight = c.straight, road = c.road,
+				residents = c.residents, score = c.score, excluded = c.excluded }
 		end
 		out.candidates = arr(ctx, cs)
 		out.checked = ev.checked
+		out.capped = ev.capped == true
 	end
 	local bc = ev.busChoice
 	if bc then
